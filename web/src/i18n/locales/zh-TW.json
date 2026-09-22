@@ -7454,6 +7454,20 @@
     "Zhipu": "智譜",
     "Zhipu GLM": "智譜GLM",
     "Zhipu V4": "智譜 V4",
-    "Zoom": "縮放"
+    "Zoom": "縮放",
+    "SSO Forward": "SSO Forward",
+    "SSO Forward Providers": "SSO Forward Providers",
+    "Manage SSO Forward providers": "Manage SSO Forward providers",
+    "SSO login failed": "SSO login failed",
+    "Failed to fetch SSO Forward providers": "Failed to fetch SSO Forward providers",
+    "No SSO Forward providers configured yet.": "No SSO Forward providers configured yet.",
+    "SSO Forward URL": "SSO Forward URL",
+    "Check Token URL": "Check Token URL",
+    "Access Policy": "Access Policy",
+    "Provider saved successfully": "Provider saved successfully",
+    "Failed to save provider": "Failed to save provider",
+    "Edit SSO Forward Provider": "Edit SSO Forward Provider",
+    "Add SSO Forward Provider": "Add SSO Forward Provider",
+    "Server": "Server"
   }
 }

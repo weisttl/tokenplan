@@ -59,6 +59,8 @@ func SetApiRouter(router *gin.Engine) {
 		apiRouter.GET("/oauth/telegram/bind/:flow_token", middleware.CriticalRateLimit(), middleware.DisableCache(), controller.TelegramLegacyAuth)
 		// Standard OAuth providers (GitHub, Discord, OIDC, LinuxDO, Telegram) - unified route
 		apiRouter.GET("/oauth/:provider", middleware.CriticalRateLimit(), middleware.DisableCache(), middleware.TryUserAuth(), controller.HandleOAuth)
+		apiRouter.GET("/sso-forward/:slug/login", middleware.CriticalRateLimit(), middleware.DisableCache(), controller.HandleSSOForwardLogin)
+		apiRouter.POST("/sso-forward/:slug/callback", middleware.CriticalRateLimit(), middleware.DisableCache(), anonymousRequestBodyLimit, controller.HandleSSOForwardCallback)
 		apiRouter.GET("/ratio_config", middleware.CriticalRateLimit(), controller.GetRatioConfig)
 
 		apiRouter.POST("/stripe/webhook", anonymousRequestBodyLimit, controller.StripeWebhook)
@@ -243,6 +245,16 @@ func SetApiRouter(router *gin.Engine) {
 			customOAuthRoute.POST("/", controller.CreateCustomOAuthProvider)
 			customOAuthRoute.PUT("/:id", controller.UpdateCustomOAuthProvider)
 			customOAuthRoute.DELETE("/:id", controller.DeleteCustomOAuthProvider)
+		}
+		ssoForwardRoute := apiRouter.Group("/sso-forward-provider")
+		ssoForwardRoute.Use(middleware.RootAuth())
+		{
+			ssoForwardRoute.GET("/", controller.GetSSOForwardProviders)
+			ssoForwardRoute.GET("/:id", controller.GetSSOForwardProvider)
+			ssoForwardRoute.POST("/", controller.CreateSSOForwardProvider)
+			ssoForwardRoute.PUT("/:id", controller.UpdateSSOForwardProvider)
+			ssoForwardRoute.DELETE("/:id", controller.DeleteSSOForwardProvider)
+			ssoForwardRoute.DELETE("/binding/:user_id/:provider_id", controller.UnbindSSOForwardOAuthByAdmin)
 		}
 		performanceRoute := apiRouter.Group("/performance")
 		performanceRoute.Use(middleware.RootAuth())

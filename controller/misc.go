@@ -167,6 +167,13 @@ func GetStatus(c *gin.Context) {
 		}
 		data["custom_oauth_providers"] = providersInfo
 	}
+	if providers, err := model.GetEnabledSSOForwardProviders(); err == nil {
+		summaries := make([]gin.H, 0, len(providers))
+		for _, provider := range providers {
+			summaries = append(summaries, gin.H{"id": provider.Id, "name": provider.Name, "slug": provider.Slug, "icon": provider.Icon})
+		}
+		data["sso_forward_providers"] = summaries
+	}
 
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,

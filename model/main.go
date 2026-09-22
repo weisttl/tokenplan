@@ -368,6 +368,7 @@ func migrateDB() error {
 		&UserSubscription{},
 		&SubscriptionPreConsumeRecord{},
 		&CustomOAuthProvider{},
+		&SSOForwardProvider{},
 		&UserOAuthBinding{},
 		&PerfMetric{},
 		&SystemInstance{},
@@ -378,6 +379,9 @@ func migrateDB() error {
 		&UserAccessToken{},
 	)
 	if err != nil {
+		return err
+	}
+	if err := migrateUserOAuthBindingTypes(DB); err != nil {
 		return err
 	}
 	if err := InitializeUserAuthVersions(); err != nil {

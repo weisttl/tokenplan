@@ -33,7 +33,11 @@ import {
   buildLinuxDOOAuthUrl,
 } from '../lib/oauth'
 import { rememberOAuthLoginRedirect } from '../lib/oauth-callback-mode'
-import type { SystemStatus, CustomOAuthProviderInfo } from '../types'
+import type {
+  SystemStatus,
+  CustomOAuthProviderInfo,
+  SSOForwardProviderInfo,
+} from '../types'
 
 /**
  * Hook for managing OAuth login
@@ -227,8 +231,23 @@ export function useOAuthLogin(
     }
   }
 
+  const handleSSOForwardLogin = async (provider: SSOForwardProviderInfo) => {
+    if (!/^[a-z0-9-]+$/.test(provider.slug)) return
+    setIsLoading(true)
+    try {
+      await resetSession()
+      rememberOAuthLoginRedirect(`sso-forward:${provider.slug}`, redirectTo)
+      window.location.assign(`/api/sso-forward/${provider.slug}/login`)
+    } catch (error) {
+      handleServerError(AuthOperationError.from(error, t('SSO login failed')))
+    } finally {
+      setIsLoading(false)
+    }
+  }
+
   return {
     isLoading,
+    handleSSOForwardLogin,
     githubButtonText,
     githubButtonDisabled,
     handleGitHubLogin,

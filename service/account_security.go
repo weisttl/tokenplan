@@ -28,6 +28,13 @@ func UnbindAccountOAuth(identity AuthIdentity, providerID int) error {
 			enabled.OAuthColumns = append(enabled.OAuthColumns, provider.ProviderUserIDColumn())
 		}
 	}
+	ssoProviders, err := model.GetEnabledSSOForwardProviders()
+	if err != nil {
+		return err
+	}
+	for _, provider := range ssoProviders {
+		enabled.SSOForwardProviderIDs = append(enabled.SSOForwardProviderIDs, provider.Id)
+	}
 	return model.UnbindUserOAuthForSession(identity, providerID, enabled)
 }
 

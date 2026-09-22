@@ -23,6 +23,7 @@ import { BotProtectionSection } from './bot-protection-section'
 import { CustomOAuthSection } from './custom-oauth/custom-oauth-section'
 import { OAuthSection } from './oauth-section'
 import { PasskeySection } from './passkey-section'
+import { SSOForwardSection } from './sso-forward/sso-forward-section'
 
 const AUTH_SECTIONS = [
   {
@@ -121,6 +122,11 @@ const AUTH_SECTIONS = [
     build: (settings: AuthSettings) => (
       <CustomOAuthSection serverAddress={settings.ServerAddress} />
     ),
+  },
+  {
+    id: 'sso-forward',
+    titleKey: 'SSO Forward Providers',
+    build: (_settings: AuthSettings) => <SSOForwardSection />,
   },
 ] as const
 

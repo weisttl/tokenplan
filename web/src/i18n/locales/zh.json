@@ -7454,6 +7454,20 @@
     "Zhipu": "智谱",
     "Zhipu GLM": "智谱GLM",
     "Zhipu V4": "智谱 V4",
-    "Zoom": "缩放"
+    "Zoom": "缩放",
+    "SSO Forward": "SSO 转发",
+    "SSO Forward Providers": "SSO 转发提供商",
+    "Manage SSO Forward providers": "管理 SSO 转发提供商",
+    "SSO login failed": "SSO 登录失败",
+    "Failed to fetch SSO Forward providers": "获取 SSO 转发提供商失败",
+    "No SSO Forward providers configured yet.": "尚未配置 SSO 转发提供商。",
+    "SSO Forward URL": "SSO 转发地址",
+    "Check Token URL": "令牌校验地址",
+    "Access Policy": "访问策略",
+    "Provider saved successfully": "提供商保存成功",
+    "Failed to save provider": "保存提供商失败",
+    "Edit SSO Forward Provider": "编辑 SSO 转发提供商",
+    "Add SSO Forward Provider": "添加 SSO 转发提供商",
+    "Server": "服务标识"
   }
 }

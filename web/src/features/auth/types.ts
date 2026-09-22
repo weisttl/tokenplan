@@ -135,6 +135,7 @@ export interface SystemStatus {
     password_login_encryption_enabled?: boolean
     password_register_enabled?: boolean
     custom_oauth_providers?: CustomOAuthProviderInfo[]
+    sso_forward_providers?: SSOForwardProviderInfo[]
     [key: string]: unknown
   }
   // Allow direct access to common properties
@@ -187,6 +188,7 @@ export interface SystemStatus {
   quota_remind_enabled?: boolean
   /** Site default low balance reminder threshold, in quota units */
   quota_remind_threshold?: number
+  sso_forward_providers?: SSOForwardProviderInfo[]
   [key: string]: unknown
 }
 
@@ -210,6 +212,12 @@ export interface CustomOAuthProviderInfo {
   client_id: string
   authorization_endpoint: string
   scopes: string
+}
+
+export interface SSOForwardProviderInfo {
+  name: string
+  slug: string
+  icon?: string
 }
 
 // ============================================================================

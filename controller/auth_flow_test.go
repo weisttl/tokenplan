@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -1122,4 +1123,109 @@ func TestOAuthBindIgnoresLegacyGitHubUsernames(t *testing.T) {
 			assert.Equal(t, "This GitHub account has already been bound", result.Message)
 		})
 	}
+}
+
+func TestSSOForwardBrowserStateProviderAndReplay(t *testing.T) {
+	user, _ := setupSecurityEnrollmentTest(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.SSOForwardProvider{}))
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("access_token") != "valid" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"user_id":"external"}`))
+	}))
+	defer upstream.Close()
+	provider := &model.SSOForwardProvider{Name: "SSO", Slug: "one", Enabled: true, SsoForwardUrl: upstream.URL, CheckTokenUrl: upstream.URL, Server: "server"}
+	require.NoError(t, model.CreateSSOForwardProvider(provider))
+	require.NoError(t, model.CreateSSOForwardProvider(&model.SSOForwardProvider{Name: "Other", Slug: "two", Enabled: true, SsoForwardUrl: upstream.URL, CheckTokenUrl: upstream.URL, Server: "server"}))
+	require.NoError(t, model.CreateUserOAuthBinding(&model.UserOAuthBinding{UserId: user.Id, ProviderType: model.ProviderTypeSSOForward, ProviderId: provider.Id, ProviderUserId: "external"}))
+	router := gin.New()
+	router.GET("/api/sso-forward/:slug/login", HandleSSOForwardLogin)
+	router.POST("/api/sso-forward/:slug/callback", HandleSSOForwardCallback)
+	start := httptest.NewRecorder()
+	router.ServeHTTP(start, httptest.NewRequest(http.MethodGet, "/api/sso-forward/one/login", nil))
+	require.Equal(t, http.StatusFound, start.Code)
+	target, err := url.Parse(start.Header().Get("Location"))
+	require.NoError(t, err)
+	state := target.Query().Get("state")
+	require.NotEmpty(t, state)
+	cookie := start.Result().Cookies()[0]
+	assert.True(t, cookie.HttpOnly)
+	assert.Equal(t, http.SameSiteStrictMode, cookie.SameSite)
+	callback := func(slug, token string, withCookie bool) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		body, marshalErr := common.Marshal(map[string]string{"state": state, "access_token": token})
+		require.NoError(t, marshalErr)
+		req := httptest.NewRequest(http.MethodPost, "/api/sso-forward/"+slug+"/callback", strings.NewReader(string(body)))
+		req.Header.Set("Content-Type", "application/json")
+		if withCookie {
+			req.AddCookie(cookie)
+		}
+		router.ServeHTTP(rec, req)
+		return rec
+	}
+	assert.Equal(t, http.StatusForbidden, callback("one", "valid", false).Code)
+	validCookie := cookie
+	cookie = &http.Cookie{Name: ssoForwardFlowCookie, Value: "wrong"}
+	assert.Equal(t, http.StatusForbidden, callback("one", "valid", true).Code)
+	cookie = validCookie
+	assert.Equal(t, http.StatusForbidden, callback("two", "valid", true).Code)
+	bad := callback("one", "invalid", true)
+	assert.Equal(t, http.StatusOK, bad.Code)
+	assert.Contains(t, bad.Body.String(), "provider verification failed")
+	assert.Equal(t, http.StatusForbidden, callback("one", "valid", true).Code)
+	start = httptest.NewRecorder()
+	router.ServeHTTP(start, httptest.NewRequest(http.MethodGet, "/api/sso-forward/one/login", nil))
+	target, err = url.Parse(start.Header().Get("Location"))
+	require.NoError(t, err)
+	state = target.Query().Get("state")
+	cookie = start.Result().Cookies()[0]
+	flow, err := model.GetAuthFlow(state, model.AuthFlowMatch{Purpose: "sso_forward", Provider: "one"})
+	require.NoError(t, err)
+	require.NoError(t, model.DB.Model(flow).Update("expires_at", time.Now().Add(-time.Second)).Error)
+	assert.Equal(t, http.StatusForbidden, callback("one", "valid", true).Code)
+	start = httptest.NewRecorder()
+	router.ServeHTTP(start, httptest.NewRequest(http.MethodGet, "/api/sso-forward/one/login", nil))
+	target, err = url.Parse(start.Header().Get("Location"))
+	require.NoError(t, err)
+	state = target.Query().Get("state")
+	cookie = start.Result().Cookies()[0]
+	bundle := callback("one", "valid", true)
+	assert.Equal(t, http.StatusOK, bundle.Code)
+	assert.Contains(t, bundle.Body.String(), "access_token")
+	assert.Contains(t, bundle.Body.String(), "sso_forward")
+	start = httptest.NewRecorder()
+	router.ServeHTTP(start, httptest.NewRequest(http.MethodGet, "/api/sso-forward/one/login", nil))
+	target, err = url.Parse(start.Header().Get("Location"))
+	require.NoError(t, err)
+	state = target.Query().Get("state")
+	cookie = start.Result().Cookies()[0]
+	require.NoError(t, model.DB.Create(&model.TwoFA{UserId: user.Id, Secret: "JBSWY3DPEHPK3PXP", IsEnabled: true}).Error)
+	response := callback("one", "valid", true)
+	assert.Equal(t, http.StatusOK, response.Code)
+	assert.Contains(t, response.Body.String(), "flow_token")
+	assert.NotContains(t, response.Body.String(), "access_token")
+	assert.Equal(t, http.StatusForbidden, callback("one", "valid", true).Code)
+}
+
+func TestSSOForwardBindingProtectsLastCustomLogin(t *testing.T) {
+	user, identity := setupSecurityEnrollmentTest(t)
+	require.NoError(t, model.DB.Model(user).Update("password", "").Error)
+	require.NoError(t, model.DB.Create(&model.UserOAuthBinding{UserId: user.Id, ProviderId: 7, ProviderUserId: "custom"}).Error)
+	require.NoError(t, model.DB.Create(&model.UserOAuthBinding{UserId: user.Id, ProviderId: 7, ProviderType: model.ProviderTypeSSOForward, ProviderUserId: "sso"}).Error)
+	enabled := model.AccountLoginMethods{CustomProviderIDs: []int{7}}
+	err := model.UnbindUserOAuthForSession(identity, 7, enabled)
+	assert.ErrorIs(t, err, model.ErrLastLoginMethod)
+	custom, err := model.GetUserOAuthBinding(user.Id, 7)
+	require.NoError(t, err)
+	assert.Equal(t, "custom", custom.ProviderUserId)
+	enabled.SSOForwardProviderIDs = []int{7}
+	require.NoError(t, model.UnbindUserOAuthForSession(identity, 7, enabled))
+	_, err = model.GetUserOAuthBinding(user.Id, 7)
+	assert.ErrorIs(t, err, gorm.ErrRecordNotFound)
+	var count int64
+	require.NoError(t, model.DB.Model(&model.UserOAuthBinding{}).Where("user_id = ? AND provider_type = ?", user.Id, model.ProviderTypeSSOForward).Count(&count).Error)
+	assert.Equal(t, int64(1), count)
 }

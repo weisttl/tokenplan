@@ -152,6 +152,30 @@ func TestSetUpLoggerNeverWritesTaskArtifactAccess(t *testing.T) {
 	assert.False(t, strings.Contains(output.String(), "never-log-this"))
 }
 
+func TestSetUpLoggerNeverWritesSSOForwardCallbackToken(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	previousWriter := gin.DefaultWriter
+	var output bytes.Buffer
+	gin.DefaultWriter = &output
+	t.Cleanup(func() { gin.DefaultWriter = previousWriter })
+
+	router := gin.New()
+	SetUpLogger(router)
+	for _, path := range []string{"/sso-forward/:slug/callback", "/api/sso-forward/:slug/callback"} {
+		router.GET(path, func(c *gin.Context) {
+			assert.Equal(t, "never-log-this-token", c.Query("access_token"))
+			c.Status(http.StatusNoContent)
+		})
+	}
+	for _, path := range []string{"/sso-forward/company/callback", "/api/sso-forward/company/callback"} {
+		request := httptest.NewRequest(http.MethodGet, path+"?access_token=never-log-this-token&state=state", nil)
+		router.ServeHTTP(httptest.NewRecorder(), request)
+	}
+
+	assert.NotContains(t, output.String(), "never-log-this-token")
+	assert.NotContains(t, output.String(), "state=state")
+}
+
 func urlQueryEscape(value string) string {
 	replacer := strings.NewReplacer("+", "%2B", "=", "%3D")
 	return replacer.Replace(value)

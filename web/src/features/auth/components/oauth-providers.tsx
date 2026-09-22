@@ -68,6 +68,7 @@ export function OAuthProviders({
     handleLinuxDOLogin,
     handleTelegramLogin,
     handleCustomOAuthLogin,
+    handleSSOForwardLogin,
   } = useOAuthLogin(status, redirectTo)
 
   const providerButtons: ProviderButton[] = []
@@ -140,6 +141,19 @@ export function OAuthProviders({
         onClick: () => handleCustomOAuthLogin(provider),
       })
     }
+  }
+
+  for (const provider of status?.sso_forward_providers ??
+    status?.data?.sso_forward_providers ??
+    []) {
+    if (!/^[a-z0-9-]+$/.test(provider.slug)) continue
+    providerButtons.push({
+      key: `sso-forward-${provider.slug}`,
+      label: t('Continue with {{name}}', { name: provider.name }),
+      onClick: () => {
+        void handleSSOForwardLogin(provider)
+      },
+    })
   }
 
   if (providerButtons.length === 0) return null

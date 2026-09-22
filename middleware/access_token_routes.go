@@ -55,8 +55,12 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"POST /api/oauth/wechat/bind":         accessTokenScopeRule("account_security:write"),
 	"POST /api/oauth/telegram/bind/start": accessTokenSessionRule,
 	"GET /api/oauth/:provider":            accessTokenSessionRule,
-	"GET /api/verify/methods":             accessTokenAnyRule,
-	"POST /api/verify":                    accessTokenAnyRule,
+
+	"GET /api/sso-forward/:slug/login":     accessTokenSessionRule,
+	"POST /api/sso-forward/:slug/callback": accessTokenSessionRule,
+
+	"GET /api/verify/methods": accessTokenAnyRule,
+	"POST /api/verify":        accessTokenAnyRule,
 
 	// router/api-router.go: /api/user (self)
 	"GET /api/user/sessions":                       accessTokenSessionRule,
@@ -171,8 +175,17 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"POST /api/custom-oauth-provider/":          accessTokenScopeRule("option:write"),
 	"PUT /api/custom-oauth-provider/:id":        accessTokenScopeRule("option:write"),
 	"DELETE /api/custom-oauth-provider/:id":     accessTokenScopeRule("option:write"),
-	"GET /api/ratio_sync/channels":              accessTokenScopeRule("option:read"),
-	"POST /api/ratio_sync/fetch":                accessTokenScopeRule("option:write"),
+
+	// router/api-router.go: /api/sso-forward-provider
+	"GET /api/sso-forward-provider/":                                 accessTokenScopeRule("option:read"),
+	"GET /api/sso-forward-provider/:id":                              accessTokenScopeRule("option:read"),
+	"POST /api/sso-forward-provider/":                                accessTokenScopeRule("option:write"),
+	"PUT /api/sso-forward-provider/:id":                              accessTokenScopeRule("option:write"),
+	"DELETE /api/sso-forward-provider/:id":                           accessTokenScopeRule("option:write"),
+	"DELETE /api/sso-forward-provider/binding/:user_id/:provider_id": accessTokenScopeRule("user:write"),
+
+	"GET /api/ratio_sync/channels": accessTokenScopeRule("option:read"),
+	"POST /api/ratio_sync/fetch":   accessTokenScopeRule("option:write"),
 
 	// router/api-router.go: /api/performance, /api/system-task, /api/system-info
 	"GET /api/performance/stats":                   accessTokenScopeRule("ops:read"),

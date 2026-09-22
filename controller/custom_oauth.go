@@ -47,6 +47,7 @@ type UserOAuthBindingResponse struct {
 	ProviderSlug   string `json:"provider_slug"`
 	ProviderIcon   string `json:"provider_icon"`
 	ProviderUserId string `json:"provider_user_id"`
+	ProviderType   string `json:"provider_type"`
 }
 
 func toCustomOAuthProviderResponse(p *model.CustomOAuthProvider) *CustomOAuthProviderResponse {
@@ -441,16 +442,26 @@ func buildUserOAuthBindingsResponse(userId int) ([]UserOAuthBindingResponse, err
 
 	response := make([]UserOAuthBindingResponse, 0, len(bindings))
 	for _, binding := range bindings {
-		provider, err := model.GetCustomOAuthProviderById(binding.ProviderId)
-		if err != nil {
+		var name, slug, icon string
+		switch binding.ProviderType {
+		case model.ProviderTypeCustomOAuth:
+			provider, err := model.GetCustomOAuthProviderById(binding.ProviderId)
+			if err != nil {
+				continue
+			}
+			name, slug, icon = provider.Name, provider.Slug, provider.Icon
+		case model.ProviderTypeSSOForward:
+			provider, err := model.GetSSOForwardProviderById(binding.ProviderId)
+			if err != nil {
+				continue
+			}
+			name, slug, icon = provider.Name, provider.Slug, provider.Icon
+		default:
 			continue
 		}
 		response = append(response, UserOAuthBindingResponse{
-			ProviderId:     binding.ProviderId,
-			ProviderName:   provider.Name,
-			ProviderSlug:   provider.Slug,
-			ProviderIcon:   provider.Icon,
-			ProviderUserId: binding.ProviderUserId,
+			ProviderId: binding.ProviderId, ProviderName: name, ProviderSlug: slug,
+			ProviderIcon: icon, ProviderUserId: binding.ProviderUserId, ProviderType: binding.ProviderType,
 		})
 	}
 

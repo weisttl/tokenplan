@@ -341,6 +341,21 @@ func parseAccessPolicy(raw string) (*accessPolicy, error) {
 	return &policy, nil
 }
 
+func EvaluateProviderAccessPolicy(raw, deniedMessage, providerName, body string) (bool, string, error) {
+	if strings.TrimSpace(raw) == "" {
+		return true, "", nil
+	}
+	policy, err := parseAccessPolicy(raw)
+	if err != nil {
+		return false, "", err
+	}
+	allowed, failure := evaluateAccessPolicy(body, policy)
+	if !allowed {
+		return false, renderAccessDeniedMessage(deniedMessage, providerName, body, failure), nil
+	}
+	return true, "", nil
+}
+
 func validateAccessPolicy(policy *accessPolicy) error {
 	if policy == nil {
 		return errors.New("policy is nil")

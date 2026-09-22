@@ -60,11 +60,12 @@ func ChangeUserPassword(identity AuthSessionIdentity, update *User, firstPasswor
 // AccountLoginMethods is a snapshot of administrator-enabled login mechanisms.
 // Enrollment is checked inside the transaction, not trusted from this snapshot.
 type AccountLoginMethods struct {
-	Password          bool
-	Passkey           bool
-	WeChat            bool
-	OAuthColumns      []string
-	CustomProviderIDs []int
+	Password              bool
+	Passkey               bool
+	WeChat                bool
+	OAuthColumns          []string
+	CustomProviderIDs     []int
+	SSOForwardProviderIDs []int
 }
 
 func UnbindUserOAuthForSession(identity AuthSessionIdentity, providerID int, enabled AccountLoginMethods) error {
@@ -77,7 +78,7 @@ func UnbindUserOAuthForSession(identity AuthSessionIdentity, providerID int, ena
 			return err
 		}
 		var binding UserOAuthBinding
-		if err := tx.Where("user_id = ? AND provider_id = ?", identity.UserID, providerID).First(&binding).Error; err != nil {
+		if err := tx.Where("user_id = ? AND provider_id = ? AND provider_type = ?", identity.UserID, providerID, ProviderTypeCustomOAuth).First(&binding).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return ErrAccountBindingChanged
 			}
@@ -100,7 +101,14 @@ func UnbindUserOAuthForSession(identity AuthSessionIdentity, providerID int, ena
 		}
 		if !hasLogin && len(enabled.CustomProviderIDs) > 0 {
 			var count int64
-			if err := tx.Model(&UserOAuthBinding{}).Where("user_id = ? AND provider_id <> ? AND provider_id IN ?", identity.UserID, providerID, enabled.CustomProviderIDs).Count(&count).Error; err != nil {
+			if err := tx.Model(&UserOAuthBinding{}).Where("user_id = ? AND provider_type = ? AND provider_id <> ? AND provider_id IN ?", identity.UserID, ProviderTypeCustomOAuth, providerID, enabled.CustomProviderIDs).Count(&count).Error; err != nil {
+				return err
+			}
+			hasLogin = count > 0
+		}
+		if !hasLogin && len(enabled.SSOForwardProviderIDs) > 0 {
+			var count int64
+			if err := tx.Model(&UserOAuthBinding{}).Where("user_id = ? AND provider_type = ? AND provider_id IN ?", identity.UserID, ProviderTypeSSOForward, enabled.SSOForwardProviderIDs).Count(&count).Error; err != nil {
 				return err
 			}
 			hasLogin = count > 0
@@ -139,7 +147,7 @@ func UpdateUserOAuthBindingForSessionWithTx(tx *gorm.DB, identity AuthSessionIde
 		return err
 	}
 	var binding UserOAuthBinding
-	err := tx.Where("user_id = ? AND provider_id = ?", identity.UserID, providerID).First(&binding).Error
+	err := tx.Where("user_id = ? AND provider_id = ? AND provider_type = ?", identity.UserID, providerID, ProviderTypeCustomOAuth).First(&binding).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return CreateUserOAuthBindingWithTx(tx, &UserOAuthBinding{UserId: identity.UserID, ProviderId: providerID, ProviderUserId: subject})
 	}
