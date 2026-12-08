@@ -374,7 +374,7 @@ function ModelBackendQuickStats(props: { model: PricingModel }) {
       icon: Layers,
       label: t('Context'),
       value: formatCatalogTokenCount(contextLength),
-      hint: t('Maximum input window'),
+      hint: t('Total context window'),
     })
   }
 

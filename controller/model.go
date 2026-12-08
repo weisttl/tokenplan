@@ -215,7 +215,7 @@ func getModelListGroups(c *gin.Context) (modelListGroups, error) {
 	}, nil
 }
 
-func ListModels(c *gin.Context, modelType int) {
+func getAccessibleOpenAIModels(c *gin.Context) ([]dto.OpenAIModels, error) {
 	acceptUnsetRatioModel := operation_setting.SelfUseModeEnabled
 	if !acceptUnsetRatioModel {
 		userId := c.GetInt("id")
@@ -230,11 +230,7 @@ func ListModels(c *gin.Context, modelType int) {
 	userModelNames := make([]string, 0)
 	groups, err := getModelListGroups(c)
 	if err != nil {
-		c.JSON(http.StatusOK, gin.H{
-			"success": false,
-			"message": "get user group failed",
-		})
-		return
+		return nil, err
 	}
 	ownerGroups := groups.ownerGroups
 	modelLimitEnable := common.GetContextKeyBool(c, constant.ContextKeyTokenModelLimitEnabled)
@@ -266,9 +262,27 @@ func ListModels(c *gin.Context, modelType int) {
 	if len(ownerGroups) > 0 {
 		ownerByModel = getPreferredModelOwners(userModelNames, ownerGroups)
 	}
+	metadata, err := model.GetModelMetadata(userModelNames)
+	if err != nil {
+		return nil, err
+	}
 	userOpenAiModels := make([]dto.OpenAIModels, 0, len(userModelNames))
 	for _, modelName := range userModelNames {
-		userOpenAiModels = append(userOpenAiModels, buildOpenAIModel(modelName, ownerByModel))
+		entry := buildOpenAIModel(modelName, ownerByModel)
+		if meta := metadata[modelName]; meta != nil {
+			entry.ContextLength, entry.MaxOutputTokens = meta.ContextLength, meta.MaxOutputTokens
+		}
+		userOpenAiModels = append(userOpenAiModels, entry)
+	}
+
+	return userOpenAiModels, nil
+}
+
+func ListModels(c *gin.Context, modelType int) {
+	userOpenAiModels, err := getAccessibleOpenAIModels(c)
+	if err != nil {
+		common.ApiErrorT(c, "Failed to load models")
+		return
 	}
 
 	switch modelType {
@@ -346,28 +360,28 @@ func EnabledListModels(c *gin.Context) {
 }
 
 func RetrieveModel(c *gin.Context, modelType int) {
-	modelId := c.Param("model")
-	if aiModel, ok := openAIModelsMap[modelId]; ok {
-		switch modelType {
-		case constant.ChannelTypeAnthropic:
-			c.JSON(200, dto.AnthropicModel{
-				ID:          aiModel.Id,
-				CreatedAt:   time.Unix(int64(aiModel.Created), 0).UTC().Format(time.RFC3339),
-				DisplayName: aiModel.Id,
-				Type:        "model",
-			})
-		default:
-			c.JSON(200, aiModel)
-		}
-	} else {
-		openAIError := types.OpenAIError{
-			Message: fmt.Sprintf("The model '%s' does not exist", modelId),
-			Type:    "invalid_request_error",
-			Param:   "model",
-			Code:    "model_not_found",
-		}
-		c.JSON(200, gin.H{
-			"error": openAIError,
-		})
+	models, err := getAccessibleOpenAIModels(c)
+	if err != nil {
+		common.ApiErrorT(c, "Failed to load models")
+		return
 	}
+	modelId := c.Param("model")
+	for _, entry := range models {
+		if entry.Id != modelId {
+			continue
+		}
+		if modelType == constant.ChannelTypeAnthropic {
+			c.JSON(http.StatusOK, dto.AnthropicModel{
+				ID: entry.Id, CreatedAt: time.Unix(int64(entry.Created), 0).UTC().Format(time.RFC3339),
+				DisplayName: entry.Id, Type: "model",
+			})
+		} else {
+			c.JSON(http.StatusOK, entry)
+		}
+		return
+	}
+	c.JSON(http.StatusNotFound, gin.H{"error": types.OpenAIError{
+		Message: fmt.Sprintf("The model '%s' does not exist or you do not have access to it", modelId),
+		Type:    "invalid_request_error", Param: "model", Code: "model_not_found",
+	}})
 }

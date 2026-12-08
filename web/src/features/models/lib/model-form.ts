@@ -28,24 +28,51 @@ import { parseModelTags as parseTagsFromUtils } from './model-utils'
 /**
  * Model form validation schema
  */
-export const modelFormSchema = z.object({
-  id: z.number().optional(),
-  model_name: z.string().min(1, 'Model name is required'),
-  description: z.string().default(''),
-  icon: z.string().default(''),
-  tags: z.array(z.string()).default([]),
-  vendor_id: z.number(),
-  endpoints: z.string().default(''),
-  name_rule: z.number().min(0).max(3).default(0),
-  status: z.boolean().default(true),
-  sync_official: z.boolean().default(true),
-  enable_groups: z.array(z.string()).default([]),
-  quota_types: z.array(z.number()).default([]),
-})
+const tokenLimit = z
+  .string()
+  .trim()
+  .refine(
+    (value) =>
+      value === '' ||
+      (/^[0-9]+$/.test(value) &&
+        Number(value) >= 1 &&
+        Number(value) <= 2147483647),
+    'Token limits must be integers between 1 and 2147483647'
+  )
+
+export const modelFormSchema = z
+  .object({
+    context_length: tokenLimit.default(''),
+    max_output_tokens: tokenLimit.default(''),
+    id: z.number().optional(),
+    model_name: z.string().min(1, 'Model name is required'),
+    description: z.string().default(''),
+    icon: z.string().default(''),
+    tags: z.array(z.string()).default([]),
+    vendor_id: z.number(),
+    endpoints: z.string().default(''),
+    name_rule: z.number().min(0).max(3).default(0),
+    status: z.boolean().default(true),
+    sync_official: z.boolean().default(true),
+    enable_groups: z.array(z.string()).default([]),
+    quota_types: z.array(z.number()).default([]),
+  })
+  .refine(
+    (values) =>
+      !values.context_length ||
+      !values.max_output_tokens ||
+      Number(values.max_output_tokens) <= Number(values.context_length),
+    {
+      path: ['max_output_tokens'],
+      message: 'Maximum output tokens cannot exceed the context window',
+    }
+  )
 
 export type ModelFormValues = z.infer<typeof modelFormSchema>
 
 export const MODEL_FORM_DEFAULT_VALUES: ModelFormValues = {
+  context_length: '',
+  max_output_tokens: '',
   model_name: '',
   description: '',
   icon: '',
@@ -86,6 +113,8 @@ export type VendorFormValues = z.infer<typeof vendorFormSchema>
 export function transformModelToFormDefaults(model: Model): ModelFormValues {
   return {
     id: model.id,
+    context_length: model.context_length?.toString() ?? '',
+    max_output_tokens: model.max_output_tokens?.toString() ?? '',
     model_name: model.model_name,
     description: model.description || '',
     icon: model.icon || '',
@@ -108,6 +137,12 @@ export function transformFormDataToModelPayload(
 ): Partial<Model> {
   return {
     id: formData.id,
+    context_length: formData.context_length
+      ? Number(formData.context_length)
+      : null,
+    max_output_tokens: formData.max_output_tokens
+      ? Number(formData.max_output_tokens)
+      : null,
     model_name: formData.model_name,
     description: formData.description || '',
     icon: formData.icon || '',

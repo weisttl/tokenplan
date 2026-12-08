@@ -429,6 +429,65 @@ export function ModelMutateDrawer(props: {
                       />
                     </SideDrawerSection>
 
+                    <SideDrawerSection>
+                      <h3 className='text-sm font-semibold'>
+                        {t('Model capabilities')}
+                      </h3>
+                      <p className='text-muted-foreground text-xs leading-5'>
+                        {t(
+                          'Enter token counts as whole numbers. Leave blank if unknown. These values are published to API clients and are preserved during metadata sync.'
+                        )}
+                      </p>
+                      <div className='grid gap-4 sm:grid-cols-2'>
+                        <FormField
+                          control={form.control}
+                          name='context_length'
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel>
+                                {t('Context window (tokens)')}
+                              </FormLabel>
+                              <FormControl>
+                                <Input
+                                  inputMode='numeric'
+                                  placeholder={t('Unknown')}
+                                  {...field}
+                                />
+                              </FormControl>
+                              <FormDescription>
+                                {t(
+                                  'Total context budget, including input and output. Confirm the limit with your upstream provider.'
+                                )}
+                              </FormDescription>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+                        <FormField
+                          control={form.control}
+                          name='max_output_tokens'
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel>
+                                {t('Maximum output (tokens)')}
+                              </FormLabel>
+                              <FormControl>
+                                <Input
+                                  inputMode='numeric'
+                                  placeholder={t('Unknown')}
+                                  {...field}
+                                />
+                              </FormControl>
+                              <FormDescription>
+                                {t('Maximum tokens generated per response.')}
+                              </FormDescription>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+                      </div>
+                    </SideDrawerSection>
+
                     {/* Matching Configuration */}
                     <SideDrawerSection>
                       <h3 className='text-sm font-semibold'>

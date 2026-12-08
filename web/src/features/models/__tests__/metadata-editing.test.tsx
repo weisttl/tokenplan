@@ -664,3 +664,102 @@ describe('metadata editing', () => {
     client.clear()
   })
 })
+
+describe('model token limits', () => {
+  it('loads and saves administrator limits, and sends explicit null when a limit is cleared', async () => {
+    useAuthStore.getState().auth.setUser({ id: 2, username: 'admin', role: 10 })
+    vi.spyOn(api, 'get').mockImplementation(async (url) => {
+      if (url === '/api/models/7') {
+        return {
+          data: {
+            success: true,
+            data: { ...model, context_length: 131072, max_output_tokens: 8192 },
+          },
+        }
+      }
+      return { data: { success: true, data: { items: [] } } }
+    })
+    const put = vi
+      .spyOn(api, 'put')
+      .mockResolvedValue({ data: { success: true, data: model } })
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    render(
+      <QueryClientProvider client={client}>
+        <ModelMutateDrawer open currentRow={model} onOpenChange={() => {}} />
+      </QueryClientProvider>
+    )
+    const context = await screen.findByLabelText('Context window (tokens)')
+    expect(context).toHaveValue('131072')
+    const output = screen.getByLabelText('Maximum output (tokens)')
+    expect(output).toHaveValue('8192')
+    const user = userEvent.setup()
+    await user.clear(context)
+    await user.type(context, '262144')
+    await user.clear(output)
+    await user.click(screen.getByRole('button', { name: 'Save metadata' }))
+    await waitFor(() =>
+      expect(put).toHaveBeenCalledWith(
+        '/api/models/',
+        expect.objectContaining({
+          context_length: 262144,
+          max_output_tokens: null,
+        }),
+        expect.any(Object)
+      )
+    )
+    client.clear()
+  })
+
+  it.each([
+    ['0', '100', 'Token limits must be integers between 1 and 2147483647'],
+    ['1.5', '', 'Token limits must be integers between 1 and 2147483647'],
+    [
+      '2147483648',
+      '',
+      'Token limits must be integers between 1 and 2147483647',
+    ],
+    ['128K', '', 'Token limits must be integers between 1 and 2147483647'],
+    ['100', '101', 'Maximum output tokens cannot exceed the context window'],
+  ])(
+    'rejects invalid token limits %s / %s before saving',
+    async (contextValue, outputValue, message) => {
+      vi.spyOn(api, 'get').mockResolvedValue({
+        data: { success: true, data: { items: [] } },
+      })
+      const post = vi.spyOn(api, 'post')
+      const client = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      })
+      render(
+        <QueryClientProvider client={client}>
+          <ModelMutateDrawer open onOpenChange={() => {}} />
+        </QueryClientProvider>
+      )
+      const user = userEvent.setup()
+      await user.type(screen.getByLabelText('Model Name *'), 'new-model')
+      await user.type(
+        screen.getByLabelText('Context window (tokens)'),
+        contextValue
+      )
+      if (outputValue) {
+        await user.type(
+          screen.getByLabelText('Maximum output (tokens)'),
+          outputValue
+        )
+      }
+      await user.click(screen.getByRole('button', { name: 'Save metadata' }))
+      expect(await screen.findByText(message)).toBeVisible()
+      expect(post).not.toHaveBeenCalled()
+      expect(
+        screen.getByLabelText(
+          message.startsWith('Maximum output')
+            ? 'Maximum output (tokens)'
+            : 'Context window (tokens)'
+        )
+      ).toHaveAttribute('aria-invalid', 'true')
+      client.clear()
+    }
+  )
+})

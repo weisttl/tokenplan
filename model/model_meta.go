@@ -33,6 +33,8 @@ type BoundChannel struct {
 }
 
 type Model struct {
+	ContextLength      *int64         `json:"context_length,omitempty" gorm:"type:bigint"`
+	MaxOutputTokens    *int64         `json:"max_output_tokens,omitempty" gorm:"type:bigint"`
 	Id                 int            `json:"id"`
 	ModelName          string         `json:"model_name" gorm:"size:128;not null;uniqueIndex:uk_model_name_delete_at,priority:1"`
 	Description        string         `json:"description,omitempty" gorm:"type:text"`
@@ -172,6 +174,31 @@ func FillModelSquareStates(rows []*Model, configured map[string][]int, connectio
 	return nil
 }
 
+// GetModelMetadata resolves catalog rules for concrete public model identifiers.
+func GetModelMetadata(names []string) (map[string]*Model, error) {
+	if len(names) == 0 {
+		return map[string]*Model{}, nil
+	}
+	var records []Model
+	if err := DB.Order("id").Find(&records).Error; err != nil {
+		return nil, err
+	}
+	return resolveModelMetadata(records, names), nil
+}
+
+// ValidateCapabilities validates administrator-provided token limits, not request budgets.
+func (mi *Model) ValidateCapabilities() error {
+	for _, limit := range []*int64{mi.ContextLength, mi.MaxOutputTokens} {
+		if limit != nil && (*limit <= 0 || *limit > 2147483647) {
+			return errors.New("Token limits must be integers between 1 and 2147483647")
+		}
+	}
+	if mi.ContextLength != nil && mi.MaxOutputTokens != nil && *mi.MaxOutputTokens > *mi.ContextLength {
+		return errors.New("Maximum output tokens cannot exceed the context window")
+	}
+	return nil
+}
+
 // GetConfiguredModelChannels includes disabled channels and reads no credentials.
 func GetConfiguredModelChannels() (map[string][]int, error) {
 	var channels []Channel
@@ -234,6 +261,9 @@ func SearchModelsWithChannels(keyword, vendor, status, syncOfficial string, offs
 }
 
 func (mi *Model) Insert() error {
+	if err := mi.ValidateCapabilities(); err != nil {
+		return err
+	}
 	return metadataTransaction(func(tx *gorm.DB) error {
 		if err := validateModelVendor(tx, mi.VendorID); err != nil {
 			return err
@@ -259,13 +289,16 @@ func IsModelNameDuplicated(id int, name string) (bool, error) {
 }
 
 func (mi *Model) Update() error {
+	if err := mi.ValidateCapabilities(); err != nil {
+		return err
+	}
 	return metadataTransaction(func(tx *gorm.DB) error {
 		if err := validateModelVendor(tx, mi.VendorID); err != nil {
 			return err
 		}
 		mi.UpdatedTime = common.GetTimestamp()
 		return tx.Model(&Model{}).Where("id = ?", mi.Id).
-			Select("model_name", "description", "icon", "tags", "vendor_id", "endpoints", "status", "sync_official", "name_rule", "updated_time").Updates(mi).Error
+			Select("model_name", "description", "icon", "tags", "vendor_id", "endpoints", "status", "sync_official", "name_rule", "context_length", "max_output_tokens", "updated_time").Updates(mi).Error
 	})
 }
 

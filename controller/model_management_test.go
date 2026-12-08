@@ -23,6 +23,7 @@ import (
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/billing_setting"
 	"github.com/QuantumNous/new-api/setting/config"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -1696,3 +1697,196 @@ export function parseTaskResult(){return {};}
 		})
 	}
 }
+
+func TestModelCapabilitiesDatabaseMatrix(t *testing.T) {
+	previousSelfUse := operation_setting.SelfUseModeEnabled
+	operation_setting.SelfUseModeEnabled = true
+	t.Cleanup(func() { operation_setting.SelfUseModeEnabled = previousSelfUse })
+	for _, dialect := range []struct{ kind, env string }{{"sqlite", ""}, {"mysql", "TEST_MYSQL_DSN"}, {"postgres", "TEST_POSTGRES_DSN"}} {
+		t.Run(dialect.kind, func(t *testing.T) {
+			if dialect.env != "" && os.Getenv(dialect.env) == "" {
+				t.Skip("set " + dialect.env)
+			}
+			db := modelManagementDB(t, dialect.kind, os.Getenv(dialect.env))
+			for range 2 {
+				require.NoError(t, db.AutoMigrate(&model.Model{}))
+			}
+			user := model.User{Username: "capability-user", Group: "team", Status: 1, Role: 1}
+			require.NoError(t, db.Create(&user).Error)
+			channel := model.Channel{Type: 1, Status: 1, Name: "capabilities", Models: "cap-exact,cap-rule-v1,cap-unknown", Group: "team", Key: "test-only"}
+			require.NoError(t, db.Create(&channel).Error)
+			for _, name := range []string{"cap-exact", "cap-rule-v1", "cap-unknown"} {
+				require.NoError(t, db.Create(&model.Ability{ChannelId: channel.Id, Model: name, Group: "team", Enabled: true}).Error)
+			}
+			router := gin.New()
+			router.Use(func(c *gin.Context) {
+				c.Set("id", user.Id)
+				c.Set("role", common.RoleRootUser)
+				common.SetContextKey(c, constant.ContextKeyUserGroup, "team")
+				if c.Query("limited") == "true" {
+					common.SetContextKey(c, constant.ContextKeyTokenModelLimitEnabled, true)
+					common.SetContextKey(c, constant.ContextKeyTokenModelLimit, map[string]bool{"cap-exact": true})
+				}
+				c.Next()
+			})
+			router.GET("/v1/models", func(c *gin.Context) { ListModels(c, constant.ChannelTypeOpenAI) })
+			router.GET("/v1/models/:model", func(c *gin.Context) { RetrieveModel(c, constant.ChannelTypeOpenAI) })
+			router.GET("/api/pricing", GetPricing)
+			router.GET("/api/models/:id", GetModelMeta)
+			router.POST("/api/models/", CreateModelMeta)
+			router.PUT("/api/models/", UpdateModelMeta)
+			request := func(method, path string, body any, output any) *httptest.ResponseRecorder {
+				raw, err := common.Marshal(body)
+				require.NoError(t, err)
+				req := httptest.NewRequest(method, path, bytes.NewReader(raw))
+				req.Header.Set("Content-Type", "application/json")
+				response := httptest.NewRecorder()
+				router.ServeHTTP(response, req)
+				if output != nil {
+					require.NoError(t, common.Unmarshal(response.Body.Bytes(), output), response.Body.String())
+				}
+				return response
+			}
+			var saved struct {
+				Success bool
+				Data    model.Model
+			}
+			request(http.MethodPost, "/api/models/", map[string]any{
+				"model_name": "cap-exact", "description": "Keep local description", "status": 1, "sync_official": 1,
+				"context_length": 131072, "max_output_tokens": 8192,
+			}, &saved)
+			require.True(t, saved.Success)
+			require.NotNil(t, saved.Data.ContextLength)
+			assert.EqualValues(t, 131072, *saved.Data.ContextLength)
+			id := saved.Data.Id
+			request(http.MethodGet, fmt.Sprintf("/api/models/%d", id), nil, &saved)
+			require.True(t, saved.Success)
+			require.NotNil(t, saved.Data.MaxOutputTokens)
+			assert.EqualValues(t, 8192, *saved.Data.MaxOutputTokens)
+			window, output := int64(65536), int64(4096)
+			rule := model.Model{ModelName: "cap-rule-", NameRule: model.NameRulePrefix, Status: 1, ContextLength: &window, MaxOutputTokens: &output}
+			require.NoError(t, rule.Insert())
+			private := model.Model{ModelName: "cap-private", Status: 1, ContextLength: &window}
+			require.NoError(t, private.Insert())
+			require.NoError(t, db.Create(&model.Ability{ChannelId: channel.Id, Model: "cap-private", Group: "other-team", Enabled: true}).Error)
+			model.RefreshPricing()
+			var listing listModelsResponse
+			request(http.MethodGet, "/v1/models", nil, &listing)
+			require.True(t, listing.Success)
+			entries := map[string]dto.OpenAIModels{}
+			for _, entry := range listing.Data {
+				entries[entry.Id] = entry
+			}
+			require.Len(t, entries, 3)
+			require.NotNil(t, entries["cap-exact"].ContextLength)
+			assert.EqualValues(t, 131072, *entries["cap-exact"].ContextLength)
+			require.NotNil(t, entries["cap-rule-v1"].ContextLength)
+			assert.EqualValues(t, 65536, *entries["cap-rule-v1"].ContextLength)
+			var detail dto.OpenAIModels
+			assert.Equal(t, http.StatusOK, request(http.MethodGet, "/v1/models/cap-exact", nil, &detail).Code)
+			assert.Equal(t, entries["cap-exact"], detail)
+			unknown := request(http.MethodGet, "/v1/models/cap-unknown", nil, nil)
+			assert.NotContains(t, unknown.Body.String(), "context_length")
+			assert.NotContains(t, unknown.Body.String(), "max_output_tokens")
+			var catalog struct {
+				Success bool
+				Data    []model.Pricing
+			}
+			request(http.MethodGet, "/api/pricing", nil, &catalog)
+			require.True(t, catalog.Success)
+			found := false
+			for _, entry := range catalog.Data {
+				if entry.ModelName == "cap-exact" {
+					found = true
+					require.NotNil(t, entry.ContextLength)
+					assert.EqualValues(t, 131072, *entry.ContextLength)
+				}
+			}
+			require.True(t, found)
+			request(http.MethodGet, "/v1/models?limited=true", nil, &listing)
+			require.Len(t, listing.Data, 1)
+			assert.Equal(t, "cap-exact", listing.Data[0].Id)
+			for _, path := range []string{"/v1/models/cap-rule-v1?limited=true", "/v1/models/cap-private", "/v1/models/gpt-4", "/v1/models/not-configured"} {
+				denied := request(http.MethodGet, path, nil, nil)
+				assert.Equal(t, http.StatusNotFound, denied.Code, path)
+				assert.NotContains(t, denied.Body.String(), "context_length")
+			}
+			// Official metadata sync updates descriptions without replacing manual capabilities.
+			var local model.Model
+			require.NoError(t, db.First(&local, id).Error)
+			_, err := model.ApplyMetadataSync([]model.MetadataSyncUpdate{{
+				MetadataSyncSelection: model.MetadataSyncSelection{ModelName: "cap-exact", RecordVersion: model.MetadataRecordVersion(&local, nil, nil), Fields: []string{"description"}},
+				Values:                model.MetadataValues{Description: "Synced description", Status: 1},
+			}}, nil)
+			require.NoError(t, err)
+			require.NoError(t, db.First(&local, id).Error)
+			require.NotNil(t, local.ContextLength)
+			assert.EqualValues(t, 131072, *local.ContextLength)
+			// Explicit null clears a limit. Updating one value is reflected in the catalog.
+			saved.Data = model.Model{}
+			request(http.MethodPut, "/api/models/", map[string]any{
+				"id": id, "model_name": "cap-exact", "status": 1, "sync_official": 1,
+				"context_length": 262144, "max_output_tokens": nil,
+			}, &saved)
+			require.True(t, saved.Success)
+			assert.Nil(t, saved.Data.MaxOutputTokens)
+			detail = dto.OpenAIModels{}
+			request(http.MethodGet, "/v1/models/cap-exact", nil, &detail)
+			require.NotNil(t, detail.ContextLength)
+			assert.EqualValues(t, 262144, *detail.ContextLength)
+			assert.Nil(t, detail.MaxOutputTokens)
+			for i, limits := range []map[string]any{
+				{"context_length": -1}, {"context_length": 0}, {"context_length": 1.5},
+				{"context_length": int64(2147483648)}, {"context_length": 100, "max_output_tokens": 101},
+				{"max_output_tokens": -1},
+			} {
+				limits["model_name"], limits["status"] = fmt.Sprintf("invalid-cap-%d", i), 1
+				var rejected struct{ Success bool }
+				request(http.MethodPost, "/api/models/", limits, &rejected)
+				assert.False(t, rejected.Success, "%v", limits)
+			}
+			// Upgrade a database built from the persisted v0.13.2 Model definition.
+			require.NoError(t, db.Migrator().DropTable(&model.Model{}))
+			require.NoError(t, db.AutoMigrate(&modelMetadataV0132{}))
+			legacy := modelMetadataV0132{ModelName: "legacy-model", Description: "Preserve released metadata", Tags: "legacy", Status: 1, SyncOfficial: 1, CreatedTime: 100, UpdatedTime: 200}
+			require.NoError(t, db.Create(&legacy).Error)
+			for range 2 {
+				require.NoError(t, db.AutoMigrate(&model.Model{}))
+			}
+			var upgraded model.Model
+			require.NoError(t, db.First(&upgraded, legacy.Id).Error)
+			assert.Equal(t, "legacy-model", upgraded.ModelName)
+			assert.Equal(t, "Preserve released metadata", upgraded.Description)
+			assert.Equal(t, "legacy", upgraded.Tags)
+			assert.EqualValues(t, 100, upgraded.CreatedTime)
+			assert.EqualValues(t, 200, upgraded.UpdatedTime)
+			assert.Nil(t, upgraded.ContextLength)
+			assert.Nil(t, upgraded.MaxOutputTokens)
+			assert.True(t, db.Migrator().HasIndex(&model.Model{}, "uk_model_name_delete_at"))
+			assert.True(t, db.Migrator().HasIndex(&model.Model{}, "idx_models_vendor_id"))
+			var duplicate struct{ Success bool }
+			request(http.MethodPost, "/api/models/", map[string]any{"model_name": "legacy-model", "status": 1}, &duplicate)
+			assert.False(t, duplicate.Success)
+		})
+	}
+}
+
+// modelMetadataV0132 reproduces the persisted Model schema in the latest stable
+// local release tag, v0.13.2. Runtime-only fields are omitted.
+type modelMetadataV0132 struct {
+	Id           int
+	ModelName    string         `gorm:"size:128;not null;uniqueIndex:uk_model_name_delete_at,priority:1"`
+	Description  string         `gorm:"type:text"`
+	Icon         string         `gorm:"type:varchar(128)"`
+	Tags         string         `gorm:"type:varchar(255)"`
+	VendorID     int            `gorm:"index"`
+	Endpoints    string         `gorm:"type:text"`
+	Status       int            `gorm:"default:1"`
+	SyncOfficial int            `gorm:"default:1"`
+	CreatedTime  int64          `gorm:"bigint"`
+	UpdatedTime  int64          `gorm:"bigint"`
+	DeletedAt    gorm.DeletedAt `gorm:"index;uniqueIndex:uk_model_name_delete_at,priority:2"`
+	NameRule     int            `gorm:"default:0"`
+}
+
+func (modelMetadataV0132) TableName() string { return "models" }

@@ -25,6 +25,8 @@ type PricingPluginVariant struct {
 }
 
 type Pricing struct {
+	ContextLength          *int64                               `json:"context_length,omitempty"`
+	MaxOutputTokens        *int64                               `json:"max_output_tokens,omitempty"`
 	BillingPluginVariants  []PricingPluginVariant               `json:"billing_plugin_variants,omitempty"`
 	ModelName              string                               `json:"model_name"`
 	Description            string                               `json:"description,omitempty"`
@@ -338,6 +340,8 @@ func updatePricing() {
 			if meta.Status != 1 {
 				continue
 			}
+			pricing.ContextLength = meta.ContextLength
+			pricing.MaxOutputTokens = meta.MaxOutputTokens
 			pricing.Description = meta.Description
 			pricing.Icon = meta.Icon
 			pricing.Tags = meta.Tags
