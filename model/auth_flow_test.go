@@ -129,7 +129,7 @@ func (legacySSOBinding) TableName() string { return "user_oauth_bindings" }
 
 func TestSSOForwardProviderRejectsRemotePlaintext(t *testing.T) {
 	t.Setenv("SSO_FORWARD_ALLOW_HTTP", "")
-	provider := &SSOForwardProvider{Name: "Company", Slug: "company", Server: "company", SsoForwardUrl: "https://sso.example.com/login", CheckTokenUrl: "https://sso.example.com/checkToken"}
+	provider := &SSOForwardProvider{Name: "Company", Slug: "company", TargetServer: "company", SsoForwardUrl: "https://sso.example.com/login", CheckTokenUrl: "https://sso.example.com/checkToken"}
 	require.NoError(t, validateSSOForwardProvider(provider))
 	provider.CheckTokenUrl = "http://sso.example.com/checkToken"
 	assert.Error(t, validateSSOForwardProvider(provider))
@@ -241,6 +241,21 @@ func TestSSOForwardFullStartupMigrationTwice(t *testing.T) {
 			assert.True(t, db.Migrator().HasIndex(&UserOAuthBinding{}, "ux_provider_userid_v2"))
 		})
 	}
+}
+
+func TestSSOForwardBindingMigrationRejectsUnknownProviderType(t *testing.T) {
+	db := openSSOMigrationTestDatabase(t)
+	require.NoError(t, db.AutoMigrate(&UserOAuthBinding{}))
+	require.NoError(t, db.Create(&UserOAuthBinding{
+		UserId:         1,
+		ProviderType:   "unknown",
+		ProviderId:     3,
+		ProviderUserId: "subject",
+	}).Error)
+
+	err := migrateUserOAuthBindingTypes(db)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "unknown")
 }
 
 func TestSSOForwardBindingMigrationPreservesLegacyAndTypedUniqueness(t *testing.T) {

@@ -18,7 +18,7 @@ type SSOForwardProvider struct {
 	Icon                string    `json:"icon" gorm:"type:varchar(128)"`
 	Enabled             bool      `json:"enabled"`
 	SsoForwardUrl       string    `json:"sso_forward_url" gorm:"type:varchar(512);not null"`
-	Server              string    `json:"server" gorm:"type:varchar(128);not null"`
+	TargetServer        string    `json:"server" gorm:"column:server;type:varchar(128);not null"`
 	CheckTokenUrl       string    `json:"check_token_url" gorm:"type:varchar(512);not null"`
 	UserIdField         string    `json:"user_id_field" gorm:"type:varchar(128)"`
 	UsernameField       string    `json:"username_field" gorm:"type:varchar(128)"`
@@ -34,7 +34,7 @@ func (SSOForwardProvider) TableName() string { return "sso_forward_providers" }
 
 func validateSSOForwardProvider(p *SSOForwardProvider) error {
 	p.Slug = strings.ToLower(strings.TrimSpace(p.Slug))
-	if p.Name == "" || len(p.Name) > 64 || p.Slug == "" || len(p.Slug) > 64 || p.Server == "" || len(p.Server) > 128 || len(p.Icon) > 128 || len(p.AccessDeniedMessage) > 512 {
+	if p.Name == "" || len(p.Name) > 64 || p.Slug == "" || len(p.Slug) > 64 || p.TargetServer == "" || len(p.TargetServer) > 128 || len(p.Icon) > 128 || len(p.AccessDeniedMessage) > 512 {
 		return errors.New("invalid provider configuration")
 	}
 	for _, ch := range p.Slug {

@@ -22,7 +22,9 @@ import type { SystemStatus } from '@/features/auth/types'
 // OAuth URL Builders
 // ============================================================================
 
-export interface CustomOAuthBinding {
+export type OAuthBindingProviderType = 'custom_oauth' | 'sso_forward'
+
+interface OAuthBinding {
   provider_id: number
   provider_name: string
   provider_slug: string
@@ -30,10 +32,27 @@ export interface CustomOAuthBinding {
   provider_user_id: string
 }
 
+export interface CustomOAuthBinding extends OAuthBinding {
+  provider_type: 'custom_oauth'
+}
+
+interface SSOForwardBinding extends OAuthBinding {
+  provider_type: 'sso_forward'
+}
+
+export type UserOAuthBinding = CustomOAuthBinding | SSOForwardBinding
+
 export function indexCustomOAuthBindings(
-  bindings: CustomOAuthBinding[]
+  bindings: readonly UserOAuthBinding[]
 ): Map<number, CustomOAuthBinding> {
-  return new Map(bindings.map((binding) => [binding.provider_id, binding]))
+  return new Map(
+    bindings
+      .filter(
+        (binding): binding is CustomOAuthBinding =>
+          binding.provider_type === 'custom_oauth'
+      )
+      .map((binding) => [binding.provider_id, binding])
+  )
 }
 
 /**

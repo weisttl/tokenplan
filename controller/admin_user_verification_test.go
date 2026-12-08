@@ -322,6 +322,44 @@ func TestAdminUserBindingProofDistinguishesBuiltInAndCustomBindings(t *testing.T
 	assert.JSONEq(t, "7", string(providerID))
 }
 
+func TestAdminSSOForwardUnbindRequiresTypedProof(t *testing.T) {
+	_, identity, target := setupAdminUserTest(t)
+	require.NoError(t, model.DB.Create(&model.UserOAuthBinding{UserId: target.Id, ProviderType: model.ProviderTypeSSOForward, ProviderId: 7, ProviderUserId: "sso-user"}).Error)
+	params := gin.Params{{Key: "user_id", Value: fmt.Sprint(target.Id)}, {Key: "provider_id", Value: "7"}}
+	bindingCount := func(t *testing.T) int64 {
+		t.Helper()
+		var count int64
+		require.NoError(t, model.DB.Model(&model.UserOAuthBinding{}).Where("user_id = ? AND provider_type = ? AND provider_id = ?", target.Id, model.ProviderTypeSSOForward, 7).Count(&count).Error)
+		return count
+	}
+	unbind := func(t *testing.T, proof string) securityEnrollmentResponse {
+		t.Helper()
+		response := adminUserRequest(http.MethodDelete, "/api/sso-forward-provider/binding/:user_id/:provider_id", "", proof, identity, common.RoleRootUser, params, UnbindSSOForwardOAuthByAdmin)
+		var result securityEnrollmentResponse
+		require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
+		return result
+	}
+
+	assert.Equal(t, "SECURITY_PROOF_REQUIRED", unbind(t, "").Code)
+	assert.Equal(t, int64(1), bindingCount(t))
+
+	customContext := []byte(fmt.Sprintf(`{"user_id":%d,"provider_id":7}`, target.Id))
+	assert.Equal(t, "SECURITY_PROOF_CONTEXT_MISMATCH", unbind(t, issueSecurityEnrollmentProof(t, identity, service.VerificationOperation{Scope: service.VerificationScopeAdminUserBindingClear, Context: customContext}, service.VerificationMethodPassword)).Code)
+	assert.Equal(t, int64(1), bindingCount(t))
+
+	ssoContext, err := common.Marshal(service.AdminUserBindingContext{UserID: target.Id, ProviderID: 7, ProviderType: model.ProviderTypeSSOForward})
+	require.NoError(t, err)
+	result := unbind(t, issueSecurityEnrollmentProof(t, identity, service.VerificationOperation{Scope: service.VerificationScopeAdminUserBindingClear, Context: ssoContext}, service.VerificationMethodPassword))
+	require.True(t, result.Success, result.Message)
+	assert.Zero(t, bindingCount(t))
+
+	var audit model.AuditLog
+	require.NoError(t, model.LOG_DB.Where("action = ?", "user.binding_clear").Last(&audit).Error)
+	bindingType, err := common.Marshal(audit.Other.Op.Params["bindingType"])
+	require.NoError(t, err)
+	assert.JSONEq(t, `"sso_forward"`, string(bindingType))
+}
+
 func TestAdminUserVerificationPolicy(t *testing.T) {
 	t.Run("requires an administrator", func(t *testing.T) {
 		_, identity := setupSecurityEnrollmentTest(t)

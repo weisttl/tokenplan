@@ -1137,9 +1137,9 @@ func TestSSOForwardBrowserStateProviderAndReplay(t *testing.T) {
 		_, _ = w.Write([]byte(`{"user_id":"external"}`))
 	}))
 	defer upstream.Close()
-	provider := &model.SSOForwardProvider{Name: "SSO", Slug: "one", Enabled: true, SsoForwardUrl: upstream.URL, CheckTokenUrl: upstream.URL, Server: "server"}
+	provider := &model.SSOForwardProvider{Name: "SSO", Slug: "one", Enabled: true, SsoForwardUrl: upstream.URL, CheckTokenUrl: upstream.URL, TargetServer: "server"}
 	require.NoError(t, model.CreateSSOForwardProvider(provider))
-	require.NoError(t, model.CreateSSOForwardProvider(&model.SSOForwardProvider{Name: "Other", Slug: "two", Enabled: true, SsoForwardUrl: upstream.URL, CheckTokenUrl: upstream.URL, Server: "server"}))
+	require.NoError(t, model.CreateSSOForwardProvider(&model.SSOForwardProvider{Name: "Other", Slug: "two", Enabled: true, SsoForwardUrl: upstream.URL, CheckTokenUrl: upstream.URL, TargetServer: "server"}))
 	require.NoError(t, model.CreateUserOAuthBinding(&model.UserOAuthBinding{UserId: user.Id, ProviderType: model.ProviderTypeSSOForward, ProviderId: provider.Id, ProviderUserId: "external"}))
 	router := gin.New()
 	router.GET("/api/sso-forward/:slug/login", HandleSSOForwardLogin)

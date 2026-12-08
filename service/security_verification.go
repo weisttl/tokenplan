@@ -91,12 +91,12 @@ type AdminUserManageContext struct {
 	Action string `json:"action"`
 }
 
-// AdminUserBindingContext names exactly one binding: a built-in binding type
-// or a custom OAuth provider ID.
+// AdminUserBindingContext names exactly one built-in or OAuth binding.
 type AdminUserBindingContext struct {
-	UserID      int    `json:"user_id"`
-	BindingType string `json:"binding_type,omitempty"`
-	ProviderID  int    `json:"provider_id,omitempty"`
+	UserID       int    `json:"user_id"`
+	BindingType  string `json:"binding_type,omitempty"`
+	ProviderID   int    `json:"provider_id,omitempty"`
+	ProviderType string `json:"provider_type,omitempty"`
 }
 
 type AdminUserCreateContext struct {
@@ -212,11 +212,19 @@ func BindVerificationOperation(operation VerificationOperation) (VerificationBin
 		normalized = context
 	case VerificationScopeAdminUserBindingClear:
 		var context AdminUserBindingContext
-		if len(fields) != 2 || common.Unmarshal(operation.Context, &context) != nil || context.UserID <= 0 || context.ProviderID < 0 {
+		if common.Unmarshal(operation.Context, &context) != nil || context.UserID <= 0 || context.ProviderID < 0 {
 			return VerificationBinding{}, ErrVerificationContextInvalid
 		}
 		context.BindingType = strings.ToLower(strings.TrimSpace(context.BindingType))
-		if (context.BindingType == "") == (context.ProviderID == 0) || len(context.BindingType) > 32 {
+		context.ProviderType = strings.ToLower(strings.TrimSpace(context.ProviderType))
+		switch {
+		case context.BindingType != "" && context.ProviderID == 0 && context.ProviderType == "" && len(fields) == 2:
+			if len(context.BindingType) > 32 {
+				return VerificationBinding{}, ErrVerificationContextInvalid
+			}
+		case context.BindingType == "" && context.ProviderID > 0 && context.ProviderType == "" && len(fields) == 2:
+		case context.BindingType == "" && context.ProviderID > 0 && context.ProviderType == model.ProviderTypeSSOForward && len(fields) == 3:
+		default:
 			return VerificationBinding{}, ErrVerificationContextInvalid
 		}
 		normalized = context
@@ -436,6 +444,9 @@ func verificationOAuthProviders(user *model.User) ([]VerificationOAuthProvider, 
 			return nil, err
 		}
 		for _, binding := range stored {
+			if binding.ProviderType != model.ProviderTypeCustomOAuth {
+				continue
+			}
 			bindings[binding.ProviderId] = binding.ProviderUserId
 		}
 	}

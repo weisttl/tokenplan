@@ -18,7 +18,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-test('when password and SSO Forward login are enabled, shows the separator and SSO button after password sign-in', async () => {
+test('when password and SSO Forward login are enabled, keeps alternative login before password sign-in', async () => {
   vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -53,12 +53,12 @@ test('when password and SSO Forward login are enabled, shows the separator and S
   expect(button).toBeVisible()
   expect(separator).toBeVisible()
   expect(
-    username.compareDocumentPosition(submit) & Node.DOCUMENT_POSITION_FOLLOWING
-  ).toBeTruthy()
-  expect(
-    submit.compareDocumentPosition(separator) & Node.DOCUMENT_POSITION_FOLLOWING
-  ).toBeTruthy()
-  expect(
     separator.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING
+  ).toBeTruthy()
+  expect(
+    button.compareDocumentPosition(username) & Node.DOCUMENT_POSITION_FOLLOWING
+  ).toBeTruthy()
+  expect(
+    username.compareDocumentPosition(submit) & Node.DOCUMENT_POSITION_FOLLOWING
   ).toBeTruthy()
 })

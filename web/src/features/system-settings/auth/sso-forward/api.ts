@@ -1,7 +1,8 @@
 import { api } from '@/lib/api'
 import { requireServerSuccess } from '@/lib/server-error-message'
 
-import type { ProviderValues, SSOForwardProvider } from './types'
+import type { ProviderValues } from './lib/provider-schema'
+import type { SSOForwardProvider } from './types'
 
 export async function getProviders(): Promise<SSOForwardProvider[]> {
   const response = await api.get<{

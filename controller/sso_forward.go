@@ -85,7 +85,7 @@ func UpdateSSOForwardProvider(c *gin.Context) {
 		Icon                *string `json:"icon"`
 		Enabled             *bool   `json:"enabled"`
 		SsoForwardUrl       *string `json:"sso_forward_url"`
-		Server              *string `json:"server"`
+		TargetServer        *string `json:"server"`
 		CheckTokenUrl       *string `json:"check_token_url"`
 		UserIdField         *string `json:"user_id_field"`
 		UsernameField       *string `json:"username_field"`
@@ -113,8 +113,8 @@ func UpdateSSOForwardProvider(c *gin.Context) {
 	if update.SsoForwardUrl != nil {
 		provider.SsoForwardUrl = *update.SsoForwardUrl
 	}
-	if update.Server != nil {
-		provider.Server = *update.Server
+	if update.TargetServer != nil {
+		provider.TargetServer = *update.TargetServer
 	}
 	if update.CheckTokenUrl != nil {
 		provider.CheckTokenUrl = *update.CheckTokenUrl
@@ -164,10 +164,29 @@ func UnbindSSOForwardOAuthByAdmin(c *gin.Context) {
 		common.ApiErrorMsg(c, "invalid id")
 		return
 	}
+	targetUser, err := model.GetUserById(userID, false)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	if !canManageTargetRole(c.GetInt("role"), targetUser.Role) {
+		common.ApiErrorMsg(c, "no permission")
+		return
+	}
+	authorization := requireAdminUserProof(c, service.VerificationScopeAdminUserBindingClear, service.AdminUserBindingContext{
+		UserID: userID, ProviderID: providerID, ProviderType: model.ProviderTypeSSOForward,
+	})
+	if authorization == nil {
+		return
+	}
 	if err := model.DeleteSSOForwardOAuthBinding(userID, providerID); err != nil {
 		common.ApiError(c, err)
 		return
 	}
+	recordManageAuditFor(c, userID, "user.binding_clear", map[string]any{
+		"bindingType": model.ProviderTypeSSOForward, "provider_id": providerID,
+		"username": targetUser.Username, "verification_method": authorization.Method,
+	})
 	c.JSON(http.StatusOK, gin.H{"success": true})
 }
 
@@ -191,7 +210,7 @@ func HandleSSOForwardLogin(c *gin.Context) {
 		return
 	}
 	q := target.Query()
-	q.Set("server", provider.Server)
+	q.Set("server", provider.TargetServer)
 	q.Set("state", state)
 	target.RawQuery = q.Encode()
 	ssoForwardCookie(c, state, 600)

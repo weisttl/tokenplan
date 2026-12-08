@@ -434,7 +434,7 @@ func DeleteCustomOAuthProvider(c *gin.Context) {
 	common.ApiSuccessT(c, "Provider deleted successfully", nil)
 }
 
-func buildUserOAuthBindingsResponse(userId int) ([]UserOAuthBindingResponse, error) {
+func buildUserOAuthBindingsResponse(userId int, providerType string) ([]UserOAuthBindingResponse, error) {
 	bindings, err := model.GetUserOAuthBindingsByUserId(userId)
 	if err != nil {
 		return nil, err
@@ -442,6 +442,9 @@ func buildUserOAuthBindingsResponse(userId int) ([]UserOAuthBindingResponse, err
 
 	response := make([]UserOAuthBindingResponse, 0, len(bindings))
 	for _, binding := range bindings {
+		if providerType != "" && binding.ProviderType != providerType {
+			continue
+		}
 		var name, slug, icon string
 		switch binding.ProviderType {
 		case model.ProviderTypeCustomOAuth:
@@ -460,8 +463,12 @@ func buildUserOAuthBindingsResponse(userId int) ([]UserOAuthBindingResponse, err
 			continue
 		}
 		response = append(response, UserOAuthBindingResponse{
-			ProviderId: binding.ProviderId, ProviderName: name, ProviderSlug: slug,
-			ProviderIcon: icon, ProviderUserId: binding.ProviderUserId, ProviderType: binding.ProviderType,
+			ProviderId:     binding.ProviderId,
+			ProviderName:   name,
+			ProviderSlug:   slug,
+			ProviderIcon:   icon,
+			ProviderUserId: binding.ProviderUserId,
+			ProviderType:   binding.ProviderType,
 		})
 	}
 
@@ -476,7 +483,7 @@ func GetUserOAuthBindings(c *gin.Context) {
 		return
 	}
 
-	response, err := buildUserOAuthBindingsResponse(userId)
+	response, err := buildUserOAuthBindingsResponse(userId, model.ProviderTypeCustomOAuth)
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -509,7 +516,7 @@ func GetUserOAuthBindingsByAdmin(c *gin.Context) {
 		return
 	}
 
-	response, err := buildUserOAuthBindingsResponse(userId)
+	response, err := buildUserOAuthBindingsResponse(userId, "")
 	if err != nil {
 		common.ApiError(c, err)
 		return

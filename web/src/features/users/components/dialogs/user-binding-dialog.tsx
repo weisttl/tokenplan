@@ -46,7 +46,11 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import { handleServerError } from '@/lib/handle-server-error'
-import { indexCustomOAuthBindings, type CustomOAuthBinding } from '@/lib/oauth'
+import {
+  indexCustomOAuthBindings,
+  type OAuthBindingProviderType,
+  type UserOAuthBinding,
+} from '@/lib/oauth'
 import { AuthOperationError } from '@/lib/secure-verification'
 import { requireServerSuccess } from '@/lib/server-error-message'
 import { statusQueryOptions } from '@/lib/status-query'
@@ -56,6 +60,7 @@ import {
   getUserOAuthBindings,
   adminClearUserBinding,
   adminUnbindCustomOAuth,
+  adminUnbindSSOForward,
 } from '../../api'
 import type { User } from '../../types'
 import { useUsers } from '../users-provider'
@@ -72,7 +77,7 @@ interface BindingItem {
   label: string
   icon: React.ReactNode
   value: string
-  type: 'builtin' | 'custom'
+  type: 'builtin' | OAuthBindingProviderType
   providerId?: number
   isBound: boolean
   isEnabled: boolean
@@ -168,7 +173,7 @@ export function UserBindingDialog(props: Props) {
   const { t } = useTranslation()
   const { requestVerification, verificationActive } = useUsers()
   const [user, setUser] = useState<User | null>(null)
-  const [oauthBindings, setOauthBindings] = useState<CustomOAuthBinding[]>([])
+  const [oauthBindings, setOauthBindings] = useState<UserOAuthBinding[]>([])
   const [loading, setLoading] = useState(false)
   const [showBoundOnly, setShowBoundOnly] = useState(true)
   const [unbindTarget, setUnbindTarget] = useState<BindingItem | null>(null)
@@ -237,6 +242,12 @@ export function UserBindingDialog(props: Props) {
     }
 
     const oauthBindingMap = indexCustomOAuthBindings(oauthBindings)
+    const customBindings = oauthBindings.filter(
+      (binding) => binding.provider_type === 'custom_oauth'
+    )
+    const ssoBindings = oauthBindings.filter(
+      (binding) => binding.provider_type === 'sso_forward'
+    )
 
     const customProviders = status?.custom_oauth_providers || []
     const seenProviderIds = new Set<number>()
@@ -245,30 +256,43 @@ export function UserBindingDialog(props: Props) {
       seenProviderIds.add(provider.id)
       const binding = oauthBindingMap.get(provider.id)
       items.push({
-        key: `oauth_${provider.id}`,
+        key: `custom_oauth_${provider.id}`,
         label: provider.name || String(provider.id),
         icon: <CustomProviderIcon iconUrl={provider.icon} />,
         value: binding?.provider_user_id || '',
-        type: 'custom',
+        type: 'custom_oauth',
         providerId: provider.id,
         isBound: !!binding,
         isEnabled: true,
       })
     }
 
-    for (const binding of oauthBindings) {
+    for (const binding of customBindings) {
       if (!seenProviderIds.has(binding.provider_id)) {
         items.push({
-          key: `oauth_${binding.provider_id}`,
+          key: `custom_oauth_${binding.provider_id}`,
           label: binding.provider_name || String(binding.provider_id),
-          icon: <Link2 className='h-4 w-4' />,
+          icon: <CustomProviderIcon iconUrl={binding.provider_icon} />,
           value: binding.provider_user_id || '-',
-          type: 'custom',
+          type: 'custom_oauth',
           providerId: binding.provider_id,
           isBound: true,
           isEnabled: false,
         })
       }
+    }
+
+    for (const binding of ssoBindings) {
+      items.push({
+        key: `sso_forward_${binding.provider_id}`,
+        label: binding.provider_name || String(binding.provider_id),
+        icon: <CustomProviderIcon iconUrl={binding.provider_icon} />,
+        value: binding.provider_user_id || '-',
+        type: 'sso_forward',
+        providerId: binding.provider_id,
+        isBound: true,
+        isEnabled: true,
+      })
     }
 
     return items
@@ -306,16 +330,28 @@ export function UserBindingDialog(props: Props) {
           proof.proof_token
         )
       } else if (unbindTarget.providerId) {
+        const providerId = unbindTarget.providerId
+        const context =
+          unbindTarget.type === 'sso_forward'
+            ? {
+                user_id: userId,
+                provider_id: providerId,
+                provider_type: 'sso_forward',
+              }
+            : { user_id: userId, provider_id: providerId }
         const proof = await requestVerification({
           ...verification,
-          context: { user_id: userId, provider_id: unbindTarget.providerId },
+          context,
         })
         if (!proof) return
-        res = await adminUnbindCustomOAuth(
-          userId,
-          unbindTarget.providerId,
-          proof.proof_token
-        )
+        res =
+          unbindTarget.type === 'sso_forward'
+            ? await adminUnbindSSOForward(userId, providerId, proof.proof_token)
+            : await adminUnbindCustomOAuth(
+                userId,
+                providerId,
+                proof.proof_token
+              )
       }
       if (res?.success) {
         toast.success(

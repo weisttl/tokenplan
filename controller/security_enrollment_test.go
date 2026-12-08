@@ -1567,6 +1567,49 @@ func TestSecurityEnrollmentOAuthQueriesReachHandlerWithoutLeakingToAccessLogs(t 
 	assert.NotContains(t, output.String(), "private-state")
 }
 
+func TestOAuthBindingListsKeepProviderTypesDistinct(t *testing.T) {
+	seed := func(t *testing.T, userId int) {
+		t.Helper()
+		require.NoError(t, model.DB.AutoMigrate(&model.CustomOAuthProvider{}, &model.SSOForwardProvider{}))
+		require.NoError(t, model.DB.Create(&model.CustomOAuthProvider{Id: 42, Name: "Custom", Slug: "custom", Enabled: true}).Error)
+		require.NoError(t, model.DB.Create(&model.SSOForwardProvider{Id: 42, Name: "SSO", Slug: "sso", Enabled: true}).Error)
+		require.NoError(t, model.DB.Create(&model.UserOAuthBinding{UserId: userId, ProviderId: 42, ProviderUserId: "custom-user"}).Error)
+		require.NoError(t, model.DB.Create(&model.UserOAuthBinding{UserId: userId, ProviderType: model.ProviderTypeSSOForward, ProviderId: 42, ProviderUserId: "sso-user"}).Error)
+	}
+	decode := func(t *testing.T, response *httptest.ResponseRecorder) []UserOAuthBindingResponse {
+		t.Helper()
+		var body securityEnrollmentResponse
+		require.NoError(t, common.Unmarshal(response.Body.Bytes(), &body))
+		require.True(t, body.Success, body.Message)
+		var bindings []UserOAuthBindingResponse
+		require.NoError(t, common.Unmarshal(body.Data, &bindings))
+		return bindings
+	}
+
+	t.Run("self list returns only custom OAuth", func(t *testing.T) {
+		user, identity := setupSecurityEnrollmentTest(t)
+		seed(t, user.Id)
+		bindings := decode(t, securityEnrollmentRequest(http.MethodGet, "/api/user/oauth/bindings", "", "", identity, GetUserOAuthBindings))
+		require.Len(t, bindings, 1)
+		assert.Equal(t, model.ProviderTypeCustomOAuth, bindings[0].ProviderType)
+		assert.Equal(t, "custom-user", bindings[0].ProviderUserId)
+	})
+
+	t.Run("admin list distinguishes both types", func(t *testing.T) {
+		_, identity, target := setupAdminUserTest(t)
+		seed(t, target.Id)
+		params := gin.Params{{Key: "id", Value: fmt.Sprint(target.Id)}}
+		bindings := decode(t, adminUserRequest(http.MethodGet, "/api/user/:id/oauth/bindings", "", "", identity, common.RoleRootUser, params, GetUserOAuthBindingsByAdmin))
+		require.Len(t, bindings, 2)
+		byType := map[string]UserOAuthBindingResponse{}
+		for _, binding := range bindings {
+			byType[binding.ProviderType] = binding
+		}
+		assert.Equal(t, "custom-user", byType[model.ProviderTypeCustomOAuth].ProviderUserId)
+		assert.Equal(t, "sso-user", byType[model.ProviderTypeSSOForward].ProviderUserId)
+	})
+}
+
 func TestSecurityEnrollmentCustomOAuthUsesExistingBinding(t *testing.T) {
 	user, identity := setupSecurityEnrollmentTest(t)
 	require.NoError(t, model.DB.Model(user).Update("password", "").Error)
@@ -1593,6 +1636,7 @@ func TestSecurityEnrollmentCustomOAuthUsesExistingBinding(t *testing.T) {
 	oauth.RegisterCustom("enrollment-custom", provider)
 	t.Cleanup(func() { oauth.Unregister("enrollment-custom") })
 	require.NoError(t, model.DB.Create(&model.UserOAuthBinding{UserId: user.Id, ProviderId: 42, ProviderUserId: "custom-user"}).Error)
+	require.NoError(t, model.DB.Create(&model.UserOAuthBinding{UserId: user.Id, ProviderType: model.ProviderTypeSSOForward, ProviderId: 42, ProviderUserId: "sso-user"}).Error)
 	response := securityEnrollmentRequest("GET", "/api/verify/methods?scope=2fa.setup", "", "", identity, GetVerificationMethods)
 	assert.Contains(t, response.Body.String(), "enrollment-custom")
 	assert.NotContains(t, response.Body.String(), "custom-user")
@@ -1616,8 +1660,10 @@ func TestSecurityEnrollmentCustomOAuthUsesExistingBinding(t *testing.T) {
 	require.NoError(t, err)
 	bindings, err := model.GetUserOAuthBindingsByUserId(user.Id)
 	require.NoError(t, err)
-	require.Len(t, bindings, 1)
-	assert.Equal(t, "custom-user", bindings[0].ProviderUserId)
+	require.Len(t, bindings, 2)
+	custom, err := model.GetUserOAuthBinding(user.Id, 42)
+	require.NoError(t, err)
+	assert.Equal(t, "custom-user", custom.ProviderUserId)
 }
 
 func completeFirstSecurityFactor(t *testing.T, identity service.AuthIdentity, proof service.SecurityProof) {

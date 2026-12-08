@@ -21,10 +21,7 @@ import (
 
 var commonGroupCol string
 var commonKeyCol string
-var commonTrueVal string
-var commonFalseVal string
 
-var logKeyCol string
 var logGroupCol string
 
 // jsonScanBytes 归一化 json 列的驱动返回值:不同驱动/协议模式下同一列可能
@@ -45,50 +42,20 @@ func initCol() {
 	if common.UsingMainDatabase(common.DatabaseTypePostgreSQL) {
 		commonGroupCol = `"group"`
 		commonKeyCol = `"key"`
-		commonTrueVal = "true"
-		commonFalseVal = "false"
 	} else {
 		commonGroupCol = "`group`"
 		commonKeyCol = "`key`"
-		commonTrueVal = "1"
-		commonFalseVal = "0"
 	}
-	switch common.LogDatabaseType() {
-	case common.DatabaseTypePostgreSQL:
+	if common.UsingLogDatabase(common.DatabaseTypePostgreSQL) {
 		logGroupCol = `"group"`
-		logKeyCol = `"key"`
-	default:
+	} else {
 		logGroupCol = "`group`"
-		logKeyCol = "`key`"
 	}
 }
 
 var DB *gorm.DB
 
 var LOG_DB *gorm.DB
-
-func createRootAccountIfNeed() error {
-	var user User
-	//if user.Status != common.UserStatusEnabled {
-	if err := DB.First(&user).Error; err != nil {
-		common.SysLog(common.LogText("no user exists, create a root user for you: username is root, password is 123456"))
-		hashedPassword, err := common.Password2Hash("123456")
-		if err != nil {
-			return err
-		}
-		rootUser := User{
-			Username:    "root",
-			Password:    hashedPassword,
-			Role:        common.RoleRootUser,
-			Status:      common.UserStatusEnabled,
-			DisplayName: "Root User",
-			AccessToken: nil,
-			Quota:       100000000,
-		}
-		DB.Create(&rootUser)
-	}
-	return nil
-}
 
 func CheckSetup() {
 	setup := GetSetup()
@@ -226,9 +193,9 @@ func InitDB() (err error) {
 		common.SysLog(common.LogText("database migration started"))
 		err = migrateDB()
 		return err
-	} else {
-		common.FatalLog(err)
 	}
+
+	common.FatalLog(err)
 	return err
 }
 
@@ -270,9 +237,9 @@ func InitLogDB() (err error) {
 		common.SysLog(common.LogText("database migration started"))
 		err = migrateLOGDB()
 		return err
-	} else {
-		common.FatalLog(err)
 	}
+
+	common.FatalLog(err)
 	return err
 }
 

@@ -20,7 +20,7 @@ import type { AxiosRequestConfig } from 'axios'
 
 import type { PermissionCatalog } from '@/lib/admin-permissions'
 import { api } from '@/lib/api'
-import type { CustomOAuthBinding } from '@/lib/oauth'
+import type { UserOAuthBinding } from '@/lib/oauth'
 import { requireServerSuccess } from '@/lib/server-error-message'
 
 import type {
@@ -231,7 +231,7 @@ export async function getPermissionCatalog(): Promise<PermissionCatalog> {
  */
 export async function getUserOAuthBindings(
   userId: number
-): Promise<ApiResponse<CustomOAuthBinding[]>> {
+): Promise<ApiResponse<UserOAuthBinding[]>> {
   const res = await api.get(`/api/user/${userId}/oauth/bindings`)
   return res.data
 }
@@ -263,6 +263,22 @@ export async function adminUnbindCustomOAuth(
 ): Promise<ApiResponse> {
   const res = await api.delete(
     `/api/user/${userId}/oauth/bindings/${providerId}`,
+    securityProofConfig(proofToken)
+  )
+  return res.data
+}
+
+/**
+ * Unbind SSO Forward for a user (admin); requires an
+ * `admin.user.binding.clear` proof bound to the typed provider ID
+ */
+export async function adminUnbindSSOForward(
+  userId: number,
+  providerId: number,
+  proofToken: string
+): Promise<ApiResponse> {
+  const res = await api.delete(
+    `/api/sso-forward-provider/binding/${userId}/${providerId}`,
     securityProofConfig(proofToken)
   )
   return res.data

@@ -67,21 +67,7 @@ func IsProviderUserIdTakenByType(providerType string, providerId int, subject st
 	return err != nil || count > 0
 }
 
-func CreateUserOAuthBinding(binding *UserOAuthBinding) error {
-	if binding.ProviderType == "" {
-		binding.ProviderType = ProviderTypeCustomOAuth
-	}
-	if binding.UserId <= 0 || binding.ProviderId <= 0 || binding.ProviderUserId == "" || len(binding.ProviderUserId) > 256 {
-		return errors.New("invalid OAuth binding")
-	}
-	if IsProviderUserIdTakenByType(binding.ProviderType, binding.ProviderId, binding.ProviderUserId) {
-		return errors.New("this OAuth account is already bound to another user")
-	}
-	binding.CreatedAt = time.Now()
-	return DB.Create(binding).Error
-}
-
-func CreateUserOAuthBindingWithTx(tx *gorm.DB, binding *UserOAuthBinding) error {
+func createUserOAuthBinding(db *gorm.DB, binding *UserOAuthBinding) error {
 	if binding.ProviderType == "" {
 		binding.ProviderType = ProviderTypeCustomOAuth
 	}
@@ -89,33 +75,22 @@ func CreateUserOAuthBindingWithTx(tx *gorm.DB, binding *UserOAuthBinding) error 
 		return errors.New("invalid OAuth binding")
 	}
 	var count int64
-	if err := tx.Model(&UserOAuthBinding{}).Where("provider_type = ? AND provider_id = ? AND provider_user_id = ?", binding.ProviderType, binding.ProviderId, binding.ProviderUserId).Count(&count).Error; err != nil {
+	if err := db.Model(&UserOAuthBinding{}).Where("provider_type = ? AND provider_id = ? AND provider_user_id = ?", binding.ProviderType, binding.ProviderId, binding.ProviderUserId).Count(&count).Error; err != nil {
 		return err
 	}
 	if count > 0 {
 		return errors.New("this OAuth account is already bound to another user")
 	}
 	binding.CreatedAt = time.Now()
-	return tx.Create(binding).Error
+	return db.Create(binding).Error
 }
 
-func UpdateUserOAuthBinding(userId, providerId int, subject string) error {
-	var existing UserOAuthBinding
-	err := DB.Where("provider_type = ? AND provider_id = ? AND provider_user_id = ?", ProviderTypeCustomOAuth, providerId, subject).First(&existing).Error
-	if err == nil && existing.UserId != userId {
-		return errors.New("this OAuth account is already bound to another user")
-	}
-	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-		return err
-	}
-	binding, err := GetUserOAuthBinding(userId, providerId)
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return CreateUserOAuthBinding(&UserOAuthBinding{UserId: userId, ProviderId: providerId, ProviderUserId: subject})
-	}
-	if err != nil {
-		return err
-	}
-	return DB.Model(binding).Update("provider_user_id", subject).Error
+func CreateUserOAuthBinding(binding *UserOAuthBinding) error {
+	return createUserOAuthBinding(DB, binding)
+}
+
+func CreateUserOAuthBindingWithTx(tx *gorm.DB, binding *UserOAuthBinding) error {
+	return createUserOAuthBinding(tx, binding)
 }
 
 func DeleteUserOAuthBinding(userId, providerId int) error {
@@ -136,15 +111,16 @@ func GetBindingCountByProviderId(providerId int) (int64, error) {
 	return count, err
 }
 
-func GetSSOForwardBindingCount(providerId int) (int64, error) {
-	var count int64
-	err := DB.Model(&UserOAuthBinding{}).Where("provider_id = ? AND provider_type = ?", providerId, ProviderTypeSSOForward).Count(&count).Error
-	return count, err
-}
-
 func migrateUserOAuthBindingTypes(db *gorm.DB) error {
 	if err := db.Model(&UserOAuthBinding{}).Where("provider_type = ? OR provider_type IS NULL", "").Update("provider_type", ProviderTypeCustomOAuth).Error; err != nil {
 		return err
+	}
+	var unknownTypes int64
+	if err := db.Model(&UserOAuthBinding{}).Where("provider_type NOT IN (?, ?)", ProviderTypeCustomOAuth, ProviderTypeSSOForward).Count(&unknownTypes).Error; err != nil {
+		return err
+	}
+	if unknownTypes > 0 {
+		return errors.New("unknown OAuth binding provider_type")
 	}
 	for _, index := range []string{"ux_user_provider_v2", "ux_provider_userid_v2"} {
 		if !db.Migrator().HasIndex(&UserOAuthBinding{}, index) {

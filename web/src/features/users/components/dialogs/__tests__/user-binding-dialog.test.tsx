@@ -68,7 +68,7 @@ function renderWithQueryClient(
   )
 }
 
-type ApiMethod = (url: string) => Promise<{ data: unknown }>
+type ApiMethod = (url: string, ...args: unknown[]) => Promise<{ data: unknown }>
 type MockableApi = {
   get: ApiMethod
   post: ApiMethod
@@ -239,6 +239,101 @@ describe('UserBindingDialog built-in bindings', () => {
     }
 
     expect(deletedUrls).toHaveLength(expectedBindings.length)
+  })
+})
+
+describe('UserBindingDialog OAuth bindings', () => {
+  test('keeps same-ID custom and SSO bindings distinct and unbinds each with its typed contract', async () => {
+    const deletedUrls: string[] = []
+    const verificationContexts: unknown[] = []
+    const bindings = [
+      {
+        provider_id: 9,
+        provider_name: 'Custom Nine',
+        provider_slug: 'custom-nine',
+        provider_icon: '',
+        provider_user_id: 'custom-subject',
+        provider_type: 'custom_oauth',
+      },
+      {
+        provider_id: 9,
+        provider_name: 'Company SSO',
+        provider_slug: 'company-sso',
+        provider_icon: '',
+        provider_user_id: 'sso-subject',
+        provider_type: 'sso_forward',
+      },
+    ]
+    apiClient.get = async (url) => {
+      switch (url) {
+        case '/api/user/7':
+          return { data: { success: true, data: user } }
+        case '/api/user/7/oauth/bindings':
+          return { data: { success: true, data: bindings } }
+        case '/api/verify/methods':
+          return verificationMethods
+        case '/api/status':
+          return {
+            data: {
+              success: true,
+              data: {
+                custom_oauth_providers: [{ id: 9, name: 'Custom Nine' }],
+              },
+            },
+          }
+        default:
+          throw new Error(`Unexpected GET ${url}`)
+      }
+    }
+    apiClient.post = async (url, body) => {
+      if (url !== '/api/verify') throw new Error(`Unexpected POST ${url}`)
+      verificationContexts.push(
+        (body as { context?: unknown } | undefined)?.context
+      )
+      return {
+        data: {
+          success: true,
+          data: {
+            proof_token: `binding-proof-${verificationContexts.length}`,
+            method: '2fa',
+            scope: 'admin.user.binding.clear',
+            expires_at: Math.floor(Date.now() / 1000) + 60,
+          },
+        },
+      }
+    }
+    apiClient.delete = async (url) => {
+      deletedUrls.push(url)
+      return { data: { success: true, message: 'success' } }
+    }
+
+    renderWithQueryClient(
+      <UserBindingDialog open userId={7} onOpenChange={() => undefined} />
+    )
+
+    await screen.findByText('Custom Nine')
+    expect(screen.getByText('custom-subject')).toBeVisible()
+    expect(screen.getByText('Company SSO')).toBeVisible()
+    expect(screen.getByText('sso-subject')).toBeVisible()
+
+    fireEvent.click(findUnbindButton('Custom Nine'))
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm Unbind' }))
+    await completeUnbindVerification()
+    await waitFor(() => {
+      expect(deletedUrls).toContain('/api/user/7/oauth/bindings/9')
+    })
+
+    fireEvent.click(findUnbindButton('Company SSO'))
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm Unbind' }))
+    await completeUnbindVerification()
+    await waitFor(() => {
+      expect(deletedUrls).toContain('/api/sso-forward-provider/binding/7/9')
+    })
+
+    expect(verificationContexts).toEqual([
+      { user_id: 7, provider_id: 9 },
+      { user_id: 7, provider_id: 9, provider_type: 'sso_forward' },
+    ])
   })
 })
 

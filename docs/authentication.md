@@ -161,6 +161,10 @@ OAuth state、2FA pending、Passkey ceremony、Telegram bind 等临时状态存�
 
 标准 OAuth 绑定回调由 popup 通过同源 `postMessage` 交给 opener；只有 opener 使用自身内存中的 Bearer 调用后端绑定接口。Telegram 绑定先由已登录前端创建绑定 AuthFlow，再让 widget 回调携带路径中的 `flow_token`，回调时会重新确认原登录会话仍有效。Telegram 的已签名 widget assertion 也会登记为一次性凭据，重复回放会被拒绝。
 
+`user_oauth_bindings` 使用带类型的绑定键：`provider_type` 只允许 `custom_oauth` 或 `sso_forward`；`(user_id, provider_type, provider_id)` 保证同一用户对同类提供方只绑定一次，`(provider_type, provider_id, provider_user_id)` 保证同一外部身份只归属一个用户。旧记录中空值或 `NULL` 会在启动迁移时回填为 `custom_oauth`；其他未知非空类型会阻止启动，避免在语义不明确时继续迁移。
+
+SSO Forward 保留以下已接受但并不安全的兼容行为：浏览器端 SSO 回调仍从查询参数接收 `access_token`，服务端 `checkToken` 仍以 GET 查询参数向上游传递该令牌。日志脱敏只能避免应用主动写出令牌，不能消除浏览器历史、反向代理、访问日志或上游 URL 记录造成的暴露。`SSO_FORWARD_ALLOW_HTTP` 是影响全部 SSO Forward 提供方的全局绕过开关，只能在隔离且可信的网络中临时使用；启用它不代表明文传输安全。
+
 敏感操作使用有效期 1 分钟的 `X-Security-Proof`：
 
 - `channel.key.read`：查看渠道密钥；
@@ -175,7 +179,7 @@ OAuth state、2FA pending、Passkey ceremony、Telegram bind 等临时状态存�
 - `admin.user.create`（`{"role"}`）：`POST /api/user/` 创建管理员角色时要求；创建普通用户不要求；
 - `admin.user.passkey.reset`（`{"user_id"}`）：`DELETE /api/user/:id/reset_passkey`；
 - `admin.user.2fa.disable`（`{"user_id"}`）：`DELETE /api/user/:id/2fa`；
-- `admin.user.binding.clear`（`{"user_id","binding_type"}` 或 `{"user_id","provider_id"}`）：`DELETE /api/user/:id/bindings/:binding_type` 与 `DELETE /api/user/:id/oauth/bindings/:provider_id`。
+- `admin.user.binding.clear`（普通绑定使用 `{"user_id","binding_type"}` 或 `{"user_id","provider_id"}`；管理员解除 SSO Forward 绑定必须使用精确 context `{"user_id":<用户 ID>,"provider_id":<提供方 ID>,"provider_type":"sso_forward"}`）：`DELETE /api/user/:id/bindings/:binding_type`、`DELETE /api/user/:id/oauth/bindings/:provider_id` 与 SSO Forward 管理员解绑接口。
 
 这些 `admin.user.*` scope 只对管理员及以上角色签发；已启用 2FA 或 Passkey 的管理员必须使用其中之一，未启用时回退到密码（或已绑定的 OAuth）重新认证；密码登录被关闭时不接受密码验证。通过 PAT 调用上述接口时，令牌需持有 `user:write` 并完成二次验证；旧版令牌不能调用。
 
@@ -187,6 +191,8 @@ Proof 同时绑定用户、登录会话、用户鉴权版本、会话版本和 s
 
 - 旧 `session` Cookie 不再使用；升级后现有面板登录会失效，用户需要重新登录。
 - 数据库迁移会新增 `user_sessions`、`auth_flows`、`external_identity_claims` 和 `users.auth_version`，并为已有用户初始化鉴权版本、回填 Telegram 账号唯一归属；若历史数据中同一 Telegram ID 已绑定多个用户，迁移会拒绝继续启动，需先消除歧义。
+- `user_oauth_bindings.provider_type` 是单向迁移。升级前必须完成可恢复的数据库备份；新版本写入的带类型绑定不保证能被旧版程序正确读取，也不支持由旧版程序降级或还原。需要回退程序版本时，应同时恢复升级前的数据库备份。
+- 迁移会以 `ux_user_provider_v2`、`ux_provider_userid_v2` 替换旧的 `ux_user_provider`、`ux_provider_userid`。历史重复数据、手工创建的等价唯一索引或未成功删除的旧索引都可能继续按旧键产生冲突并阻止启动或跨类型绑定；升级前应检查并处理这些冲突，不能把自动迁移成功当作数据可降级的保证。
 - 数据库迁移会为 Session 签发计数和分批清理新增索引；已有 `user_sessions` 很大时应为首次启动预留维护窗口。
 - `user_sessions.previous_refresh_hash` 会从定长 `char(64)` 迁移为 `varchar(64)`。应用会兼容读取历史定长字段留下的空格填充；迁移后的目标结构必须保持幂等，连续启动不应反复执行列类型变更。
 - 仅 master 节点定时清理过期登录会话、超过配置保留期的 revoked 会话和已过保留期的 AuthFlow。
