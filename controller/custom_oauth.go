@@ -548,12 +548,12 @@ func UnbindCustomOAuth(c *gin.Context) {
 	defer func() {
 		recordUserSecurityAudit(c, identity.UserID, "user.binding_unbind", map[string]any{"provider_id": providerId, "success": succeeded, "notification_failed": notificationFailed})
 	}()
-	context, err := common.Marshal(service.AccountUnbindingContext{ProviderID: providerId})
+	ctx, err := common.Marshal(service.AccountUnbindingContext{ProviderID: providerId})
 	if err != nil {
 		writeSecurityOperationError(c, err)
 		return
 	}
-	if middleware.RequireSecurityProof(c, service.VerificationOperation{Scope: service.VerificationScopeAccountUnbind, Context: context}) == nil {
+	if middleware.RequireSecurityProof(c, service.VerificationOperation{Scope: service.VerificationScopeAccountUnbind, Context: ctx}) == nil {
 		return
 	}
 	if err := service.UnbindAccountOAuth(identity, providerId); err != nil {

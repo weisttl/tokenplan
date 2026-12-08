@@ -31,10 +31,6 @@ func maybeMarkClaudeRefusal(c *gin.Context, info *relaycommon.RelayInfo, stopRea
 	}
 }
 
-func StreamResponseClaude2OpenAI(claudeResponse *dto.ClaudeResponse) *dto.ChatCompletionsStreamResponse {
-	return relayconvert.StreamResponseClaude2OpenAI(claudeResponse)
-}
-
 func ResponseClaude2OpenAI(claudeResponse *dto.ClaudeResponse) *dto.OpenAITextResponse {
 	return relayconvert.ResponseClaude2OpenAI(claudeResponse)
 }
