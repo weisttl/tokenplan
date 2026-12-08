@@ -28,7 +28,7 @@ import {
   Eye,
   EyeOff,
 } from 'lucide-react'
-import { useState, useEffect, useCallback, useMemo } from 'react'
+import React, { useState, useEffect, useCallback, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 

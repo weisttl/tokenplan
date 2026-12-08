@@ -38,20 +38,25 @@ interface TwoFABackupDialogProps {
 
 export function TwoFABackupDialog(props: TwoFABackupDialogProps) {
   const { t } = useTranslation()
-  const [backupCodes, setBackupCodes] = useState<string[]>([])
   const security = useAccountSecurity()
   const cancel = security.cancel
+  // Codes belong to the session that generated them; a new session or a
+  // reopened dialog therefore shows none without a reset effect.
+  const resetKey = `${props.open}:${security.sessionKey}`
+  const [regenerated, setRegenerated] = useState<{
+    key: string
+    codes: string[]
+  } | null>(null)
+  const backupCodes = regenerated?.key === resetKey ? regenerated.codes : []
 
   useEffect(() => {
-    setBackupCodes([])
     if (!props.open) cancel()
-  }, [props.open, security.sessionKey, cancel])
+  }, [props.open, cancel])
 
   const handleOpenChange = (open: boolean) => {
     const changed = !open && backupCodes.length > 0
     if (!open) {
       security.cancel()
-      setBackupCodes([])
     }
     props.onOpenChange(open)
     if (changed) props.onSuccess()
@@ -65,7 +70,7 @@ export function TwoFABackupDialog(props: TwoFABackupDialogProps) {
       return regenerate2FABackupCodes(proof, signal)
     })
     if (!result) return
-    setBackupCodes(result.backup_codes)
+    setRegenerated({ key: resetKey, codes: result.backup_codes })
     toast.success(t('Backup codes regenerated successfully'))
   }
 

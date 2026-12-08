@@ -45,8 +45,7 @@ export function usePasskeyManagement() {
   const operation = useRef<AbortController | null>(null)
   const mounted = useRef(true)
 
-  const fetchStatus = useCallback(async () => {
-    setLoading(true)
+  const requestStatus = useCallback(async () => {
     try {
       const response = await getPasskeyStatus()
       if (!response.success || !response.data) {
@@ -54,21 +53,34 @@ export function usePasskeyManagement() {
           getServerMessage(response) || 'Failed to load Passkey status'
         )
       }
-      if (!mounted.current) return
-      setStatus(response.data)
-      setStatusError(null)
+      return { status: response.data }
     } catch (error) {
-      if (mounted.current) {
-        setStatusError(AuthOperationError.from(error).message)
-      }
-    } finally {
-      if (mounted.current) setLoading(false)
+      return { error: AuthOperationError.from(error).message }
     }
   }, [])
 
+  const applyOutcome = useCallback(
+    (outcome: Awaited<ReturnType<typeof requestStatus>>) => {
+      if (!mounted.current) return
+      if (outcome.status) {
+        setStatus(outcome.status)
+        setStatusError(null)
+      } else {
+        setStatusError(outcome.error)
+      }
+      setLoading(false)
+    },
+    []
+  )
+
+  const fetchStatus = useCallback(async () => {
+    setLoading(true)
+    applyOutcome(await requestStatus())
+  }, [applyOutcome, requestStatus])
+
   useEffect(() => {
     mounted.current = true
-    void fetchStatus()
+    void requestStatus().then(applyOutcome)
     void isPasskeySupported().then((value) => {
       if (mounted.current) setSupported(value)
     })
@@ -76,7 +88,7 @@ export function usePasskeyManagement() {
       mounted.current = false
       operation.current?.abort()
     }
-  }, [fetchStatus])
+  }, [applyOutcome, requestStatus])
 
   const register = useCallback(
     async (proofToken: string) => {

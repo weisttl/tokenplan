@@ -101,21 +101,30 @@ export function AccountBindings({ profile, onUpdate }: AccountBindingsProps) {
     [customBindings]
   )
 
-  const fetchCustomBindings = useCallback(async () => {
-    if (!customProviders || customProviders.length === 0) return
+  const requestCustomBindings = useCallback(async () => {
+    if (!customProviders || customProviders.length === 0) return null
     try {
       const res = await getSelfOAuthBindings()
-      if (res.success && res.data) {
-        setCustomBindings(res.data)
-      }
+      return res.success && res.data ? res.data : null
     } catch {
-      // ignore
+      return null
     }
   }, [customProviders])
 
+  const fetchCustomBindings = useCallback(async () => {
+    const bindings = await requestCustomBindings()
+    if (bindings) setCustomBindings(bindings)
+  }, [requestCustomBindings])
+
   useEffect(() => {
-    fetchCustomBindings()
-  }, [fetchCustomBindings])
+    let cancelled = false
+    void requestCustomBindings().then((bindings) => {
+      if (!cancelled && bindings) setCustomBindings(bindings)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [requestCustomBindings])
 
   const handleUnbindCustom = async () => {
     if (!unbindTarget) return
@@ -222,9 +231,18 @@ export function AccountBindings({ profile, onUpdate }: AccountBindingsProps) {
 
   const closeDialogs = dialogs.closeAll
   useEffect(() => {
-    setPreparedBinding(null)
-    setUnbindTarget(null)
-    closeDialogs()
+    let cancelled = false
+    // Runs after the commit so the effect itself performs no synchronous state
+    // writes, and bails out when the session changes again before it applies.
+    void Promise.resolve().then(() => {
+      if (cancelled) return
+      setPreparedBinding(null)
+      setUnbindTarget(null)
+      closeDialogs()
+    })
+    return () => {
+      cancelled = true
+    }
   }, [security.sessionKey, closeDialogs])
 
   if (!profile || !status || loading) return null

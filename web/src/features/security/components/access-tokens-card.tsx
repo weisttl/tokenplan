@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { KeyRound, Plus } from 'lucide-react'
-import { useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
@@ -89,7 +89,11 @@ export function AccessTokensCard() {
     [catalog]
   )
   const atLimit = !!list && !!catalog && list.items.length >= catalog.max_tokens
-  const now = Date.now()
+  const [nowMs, setNowMs] = useState(() => Date.now())
+  useEffect(() => {
+    const timer = setInterval(() => setNowMs(Date.now()), 30_000)
+    return () => clearInterval(timer)
+  }, [])
 
   const confirmRevoke = async () => {
     const target = revokeTarget
@@ -186,7 +190,7 @@ export function AccessTokensCard() {
                   token={token}
                   resourceLabels={resourceLabels}
                   formatTime={formatTime}
-                  now={now}
+                  now={nowMs}
                   disabled={access.pending}
                   canEdit={!!catalog}
                   onEdit={setEditTarget}

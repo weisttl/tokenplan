@@ -43,6 +43,7 @@ import {
 } from '@/features/profile/api'
 import type { EmailBindingFlow } from '@/features/profile/types'
 import { useCountdown } from '@/hooks/use-countdown'
+import { nowSeconds } from '@/lib/clock'
 
 import { useAccountSecurity } from '../../hooks/use-account-security'
 
@@ -84,18 +85,35 @@ export function EmailBindDialog(props: EmailBindDialogProps) {
   const resetDeadline = deadline.reset
 
   useEffect(() => {
-    reset(emptyEmailForm)
-    setFlow(null)
-    resetResend()
-    resetDeadline()
+    let cancelled = false
+    // Runs after the commit so the effect performs no synchronous state writes,
+    // and bails out if the session changes again before it applies.
+    void Promise.resolve().then(() => {
+      if (cancelled) return
+      reset(emptyEmailForm)
+      setFlow(null)
+      resetResend()
+      resetDeadline()
+    })
+    return () => {
+      cancelled = true
+    }
   }, [security.sessionKey, reset, resetResend, resetDeadline])
   useEffect(() => {
-    if (!props.open) {
+    if (props.open) return
+    let cancelled = false
+    // Runs after the commit so the effect performs no synchronous state writes,
+    // and bails out if the dialog is reopened before it applies.
+    void Promise.resolve().then(() => {
+      if (cancelled) return
       cancel()
       reset(emptyEmailForm)
       setFlow(null)
       resetResend()
       resetDeadline()
+    })
+    return () => {
+      cancelled = true
     }
   }, [props.open, cancel, reset, resetResend, resetDeadline])
 
@@ -115,12 +133,11 @@ export function EmailBindDialog(props: EmailBindDialogProps) {
     }
     props.onOpenChange(open)
   }
-  const applyFlow = (next: EmailBindingFlow) => {
+  const applyFlow = (next: EmailBindingFlow, now: number) => {
     setFlow(next)
     form.setValue('email', next.email)
     form.setValue('newCode', '')
     form.setValue('oldCode', '')
-    const now = Date.now() / 1000
     resend.start(Math.max(1, Math.ceil(next.resend_at - now)))
     deadline.start(Math.max(1, Math.ceil(next.expires_at - now)))
   }
@@ -137,7 +154,7 @@ export function EmailBindDialog(props: EmailBindDialogProps) {
         )
         return startEmailBinding(email, proof, signal)
       })
-      if (result) applyFlow(result)
+      if (result) applyFlow(result, nowSeconds())
       return
     }
     if (expired) return
@@ -173,7 +190,7 @@ export function EmailBindDialog(props: EmailBindDialogProps) {
       resendEmailBinding(flow.flow_token, signal)
     )
     if (result) {
-      applyFlow(result)
+      applyFlow(result, nowSeconds())
       toast.success(t('Verification code sent! Please check your email.'))
     }
   }

@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation } from '@tanstack/react-query'
 import { Loader2 } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -39,14 +39,19 @@ type PrivacyCardProps = {
 
 export function PrivacyCard(props: PrivacyCardProps) {
   const { t } = useTranslation()
-  const [recordIpLog, setRecordIpLog] = useState(() =>
-    Boolean(parseUserSettings(props.profile.setting).record_ip_log)
+  // The switch shows the saved setting until the user edits it; a new saved
+  // setting replaces the draft without a reset effect.
+  const savedRecordIpLog = Boolean(
+    parseUserSettings(props.profile.setting).record_ip_log
   )
-  useEffect(() => {
-    setRecordIpLog(
-      Boolean(parseUserSettings(props.profile.setting).record_ip_log)
-    )
-  }, [props.profile.setting])
+  const [draft, setDraft] = useState<{
+    setting: string | undefined
+    value: boolean
+  } | null>(null)
+  const recordIpLog =
+    draft && draft.setting === props.profile.setting
+      ? draft.value
+      : savedRecordIpLog
 
   const save = useMutation({
     mutationFn: async () => {
@@ -74,7 +79,9 @@ export function PrivacyCard(props: PrivacyCardProps) {
         <Switch
           id='security-record-ip'
           checked={recordIpLog}
-          onCheckedChange={setRecordIpLog}
+          onCheckedChange={(checked) =>
+            setDraft({ setting: props.profile.setting, value: checked })
+          }
           disabled={save.isPending}
         />
       </div>

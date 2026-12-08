@@ -39,19 +39,21 @@ interface TwoFADisableDialogProps {
 export function TwoFADisableDialog(props: TwoFADisableDialogProps) {
   const { t } = useTranslation()
   const confirmId = useId()
-  const [confirmed, setConfirmed] = useState(false)
   const security = useAccountSecurity()
   const cancel = security.cancel
+  // The acknowledgement only holds for the open/verification session it was
+  // given in, so it needs no reset effect.
+  const resetKey = `${props.open}:${security.sessionKey}`
+  const [confirmedKey, setConfirmedKey] = useState<string | null>(null)
+  const confirmed = confirmedKey === resetKey
 
   useEffect(() => {
-    setConfirmed(false)
     if (!props.open) cancel()
-  }, [props.open, security.sessionKey, cancel])
+  }, [props.open, cancel])
 
   const handleOpenChange = (open: boolean) => {
     if (!open) {
       security.cancel()
-      setConfirmed(false)
     }
     props.onOpenChange(open)
   }
@@ -93,7 +95,9 @@ export function TwoFADisableDialog(props: TwoFADisableDialogProps) {
             id={confirmId}
             checked={confirmed}
             disabled={security.pending}
-            onCheckedChange={(checked) => setConfirmed(checked === true)}
+            onCheckedChange={(checked) =>
+              setConfirmedKey(checked ? resetKey : null)
+            }
           />
           <Label
             htmlFor={confirmId}

@@ -42,19 +42,23 @@ export function DeleteAccountDialog(props: DeleteAccountDialogProps) {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const confirmationId = useId()
-  const [confirmation, setConfirmation] = useState('')
   const security = useAccountSecurity()
   const cancel = security.cancel
+  // Typed confirmation only counts for the dialog/user/session it was typed
+  // in, so it needs no reset effect.
+  const resetKey = `${props.open}:${props.username}:${security.sessionKey}`
+  const [typed, setTyped] = useState<{ key: string; value: string } | null>(
+    null
+  )
+  const confirmation = typed?.key === resetKey ? typed.value : ''
 
   useEffect(() => {
-    setConfirmation('')
     if (!props.open) cancel()
-  }, [props.open, props.username, security.sessionKey, cancel])
+  }, [props.open, cancel])
 
   const handleOpenChange = (open: boolean) => {
     if (!open) {
       security.cancel()
-      setConfirmation('')
     }
     props.onOpenChange(open)
   }
@@ -72,7 +76,7 @@ export function DeleteAccountDialog(props: DeleteAccountDialogProps) {
     toast.success(t('Account deleted successfully'))
     props.onOpenChange(false)
     clearAuthentication()
-    navigate({ to: '/sign-in' })
+    await navigate({ to: '/sign-in' })
   }
 
   return (
@@ -108,7 +112,9 @@ export function DeleteAccountDialog(props: DeleteAccountDialogProps) {
             id={confirmationId}
             type='text'
             value={confirmation}
-            onChange={(event) => setConfirmation(event.target.value)}
+            onChange={(event) =>
+              setTyped({ key: resetKey, value: event.target.value })
+            }
             disabled={security.pending}
             placeholder={props.username}
             autoComplete='off'
