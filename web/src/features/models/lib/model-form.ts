@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { z } from 'zod'
 
-import type { Model } from '../types'
+import { INPUT_MODALITIES, type Model } from '../types'
 import { parseModelTags as parseTagsFromUtils } from './model-utils'
 
 // ============================================================================
@@ -42,6 +42,7 @@ const tokenLimit = z
 
 export const modelFormSchema = z
   .object({
+    input_modalities: z.array(z.enum(INPUT_MODALITIES)).default([]),
     context_length: tokenLimit.default(''),
     max_output_tokens: tokenLimit.default(''),
     id: z.number().optional(),
@@ -71,6 +72,7 @@ export const modelFormSchema = z
 export type ModelFormValues = z.infer<typeof modelFormSchema>
 
 export const MODEL_FORM_DEFAULT_VALUES: ModelFormValues = {
+  input_modalities: [],
   context_length: '',
   max_output_tokens: '',
   model_name: '',
@@ -112,6 +114,7 @@ export type VendorFormValues = z.infer<typeof vendorFormSchema>
  */
 export function transformModelToFormDefaults(model: Model): ModelFormValues {
   return {
+    input_modalities: model.architecture?.input_modalities ?? [],
     id: model.id,
     context_length: model.context_length?.toString() ?? '',
     max_output_tokens: model.max_output_tokens?.toString() ?? '',
@@ -136,6 +139,9 @@ export function transformFormDataToModelPayload(
   formData: ModelFormValues
 ): Partial<Model> {
   return {
+    architecture: formData.input_modalities.length
+      ? { input_modalities: formData.input_modalities }
+      : null,
     id: formData.id,
     context_length: formData.context_length
       ? Number(formData.context_length)

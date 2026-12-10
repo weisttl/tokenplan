@@ -1,6 +1,6 @@
-# Tokenplan 管理员配置指南：模型上下文与最大输出
+# Tokenplan 管理员配置指南：模型上下文、最大输出与输入模态
 
-本指南用于配置模型的上下文窗口和最大输出 Token 数，让 DeepSeek Harness 等调用方通过 Tokenplan 的模型接口获取这些信息。
+本指南用于配置模型的上下文窗口、最大输出 Token 数和输入模态，让 DeepSeek Harness 等调用方通过 Tokenplan 的模型接口获取这些信息。
 
 管理员在模型资料中维护一次，模型管理页面、模型广场和调用方接口共同使用这份配置。
 
@@ -25,6 +25,7 @@
 | --- | --- | --- |
 | 上下文窗口（Token） | `context_length` | 输入与输出共用的总上下文容量 |
 | 最大输出（Token） | `max_output_tokens` | 单次回复最多生成的 Token 数 |
+| 输入模态 | `architecture.input_modalities` | 多选模型支持的输入类型：`text`（文本）、`image`（图片）、`audio`（音频）、`video`（视频） |
 
 上下文中的输入不仅包括用户问题，还包括系统提示词、历史消息、工具定义和工具返回内容。推理 Token 如何计入输出，应以上游说明为准。
 
@@ -51,6 +52,24 @@
 - 不确定的字段可以单独留空，表示未知；留空不代表无限制。
 - 已填写的字段可以清空后保存。之后接口会省略对应字段。
 
+### 配置输入模态
+
+在同一“模型能力”区域的 **输入模态** 中多选上游实际支持的输入类型。例如，支持文本与图片输入的模型选择 `text` 和 `image`；纯文本模型只选择 `text`。`audio`、`video` 也可直接选择。
+
+未选择任何输入类型表示未知，接口省略整个 `architecture` 对象。清空选择后保存即可取消配置。系统不根据模型名称猜测模态，官方元数据同步也不会覆盖此配置。
+
+管理员模型新增/编辑接口接受以下嵌套结构；发送 `"architecture": null` 或空的 `input_modalities` 数组可清空配置：
+
+```json
+{
+  "architecture": {
+    "input_modalities": ["text", "image"]
+  }
+}
+```
+
+模态值仅接受 `text`、`image`、`audio`、`video`，不允许重复。该配置是对外声明，不会让上游模型自动获得图片、音频或视频处理能力。
+
 ## 3. 多渠道与名称匹配
 
 ### 同一模型连接多个上游
@@ -73,11 +92,11 @@
 
 | 位置或接口 | 可查看的内容 |
 | --- | --- |
-| 模型资料编辑窗口 | 管理员填写的原始整数 |
+| 模型资料编辑窗口 | 管理员填写的原始整数及输入模态 |
 | 模型广场的模型详情 | 已配置的上下文与最大输出信息 |
 | `GET /api/models/` | 管理员模型列表中的能力字段 |
 | `GET /api/models/:id` | 管理员模型详情中的能力字段，`:id` 为资料记录的数字 ID |
-| `GET /api/pricing` | 模型广场数据中的能力字段 |
+| `GET /api/pricing` | 模型广场数据中的上下文和最大输出字段；不包含输入模态 |
 | `GET /v1/models` | 当前 API Key 可访问模型的能力字段 |
 | `GET /v1/models/:model` | 当前 API Key 可访问的单个模型能力字段，`:model` 为模型名称 |
 
@@ -85,9 +104,9 @@
 
 普通 API Key 只能读取其分组和模型权限允许的模型；它不能读取管理员模型资料，也不能通过管理接口新增、修改或删除配置。查询无权访问或不存在的模型时，单模型接口返回 `404 model_not_found`；缺失、无效或已过期的 Key 会被鉴权拒绝。
 
-部署本分支最新代码后，OpenAI、Anthropic 和 Gemini 格式的模型列表都会携带已配置的 `context_length` 和 `max_output_tokens`。不同协议的列表外层结构不同，但这两个扩展字段的名称保持一致。
+部署本分支最新代码后，OpenAI、Anthropic 和 Gemini 格式的模型列表都会携带已配置的 `context_length`、`max_output_tokens` 和 `architecture.input_modalities`。不同协议的列表外层结构不同，但这些扩展字段的名称保持一致。
 
-`GET /api/user/models` 保持原有的模型名称数组格式，不返回这两个字段。
+`GET /api/user/models` 保持原有的模型名称数组格式，不返回这些能力字段。
 
 ## 5. 使用 API 验证
 
@@ -119,13 +138,16 @@ curl --fail-with-body --silent --show-error \
       "id": "team-chat",
       "object": "model",
       "context_length": 131072,
-      "max_output_tokens": 8192
+      "max_output_tokens": 8192,
+      "architecture": {
+        "input_modalities": ["text", "image"]
+      }
     }
   ]
 }
 ```
 
-如果只填写了最大输出，模型对象中只会出现 `max_output_tokens`；没有 `context_length` 表示上下文大小未知。
+上例还选择了 `text` 和 `image` 输入模态。如果只填写了最大输出，模型对象中的能力字段只会出现 `max_output_tokens`；没有 `context_length` 表示上下文大小未知，没有 `architecture` 表示输入模态未知。
 
 ## 6. DeepSeek Harness 接入说明
 
@@ -152,7 +174,7 @@ Harness 需明确读取这两个扩展字段，不能假设所有 OpenAI 兼容�
 | 管理页面有模型，`/v1/models` 没有 | 元数据不会创建调用渠道。检查渠道启用状态、渠道模型名、分组权限、Key 模型限制及计费配置 |
 | 单模型接口返回 `404 model_not_found` | 模型不存在，或当前 Key 无权访问。先用同一个 Key 查询模型列表 |
 | 看不到模型所属分组 | 在编辑窗口切换到“渠道与分组”查看；分组来源于渠道配置，不由能力字段设置 |
-| 官方元数据同步后数值是否改变 | 当前同步逻辑会保留管理员填写的这两个能力字段 |
+| 官方元数据同步后配置是否改变 | 当前同步逻辑会保留管理员填写的上下文、最大输出和输入模态 |
 | Harness 仍使用旧值 | 刷新 Harness 的模型配置缓存，并确认它实际读取了返回字段 |
 
 ## 8. 配置完成检查
@@ -160,4 +182,5 @@ Harness 需明确读取这两个扩展字段，不能假设所有 OpenAI 兼容�
 - 重新打开模型资料后，两个字段与预期一致。
 - 用调用方实际使用的 API Key 查询模型列表，能找到目标模型。
 - 查询单模型详情，返回正确的 `context_length` 和 `max_output_tokens`，未知值对应字段被省略。
+- 已配置输入模态时，模型接口返回准确的 `architecture.input_modalities`；未配置时省略 `architecture`。
 - Harness 已读取新值，并按上下文预算预留输出空间。

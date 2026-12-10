@@ -25,18 +25,20 @@ export const DEFAULT_SYSTEM_NAME = '国泰海通 · Token plan'
 export const DEFAULT_LOGO = '/gtht-favicon.ico'
 
 export function resolveSystemBrand(name?: unknown, logo?: unknown) {
+  const systemName = typeof name === 'string' ? name.trim() : ''
+  const logoUrl = typeof logo === 'string' ? logo.trim() : ''
+
   return {
     systemName:
-      typeof name === 'string' &&
-      name.trim() &&
-      !['BestLoongAI', '国泰海通 · AI 开发平台'].includes(name)
-        ? name
+      systemName &&
+      !['bestloongai', '国泰海通 · AI 开发平台'].includes(
+        systemName.toLowerCase()
+      )
+        ? systemName
         : DEFAULT_SYSTEM_NAME,
     logo:
-      typeof logo === 'string' &&
-      logo.trim() &&
-      logo !== '/bestloongai-logo.svg'
-        ? logo
+      logoUrl && !/(?:^|\/)bestloongai-logo\.svg(?:[?#]|$)/i.test(logoUrl)
+        ? logoUrl
         : DEFAULT_LOGO,
   }
 }

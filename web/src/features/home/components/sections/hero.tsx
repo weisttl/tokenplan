@@ -21,6 +21,7 @@ import { Link } from '@tanstack/react-router'
 import { ArrowRight, BookOpen } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
+import { GuotaiHaitongLogo } from '@/components/layout/components/guotai-haitong-logo'
 import { Button } from '@/components/ui/button'
 import { useStatus } from '@/hooks/use-status'
 
@@ -79,18 +80,12 @@ export function Hero(props: HeroProps) {
             />
             <span>{t('Enterprise Token Services')}</span>
           </div>
-          <img
-            src='/bestloongai-logo.svg'
-            alt='BestLoongAI'
-            width={72}
-            height={72}
-            className='mb-4 size-14 object-contain sm:size-18'
-          />
+          <GuotaiHaitongLogo className='mb-4 h-8 w-auto sm:h-10' />
           <h1
             className='landing-animate-fade-up max-w-full text-[38px] leading-tight font-semibold tracking-normal sm:text-6xl md:text-7xl'
             style={{ animationDelay: '60ms' }}
           >
-            BestLoongAI
+            Token plan
           </h1>
           <h2
             className='landing-animate-fade-up mt-7 text-xl leading-relaxed font-medium tracking-normal opacity-0 sm:text-2xl'

@@ -1776,17 +1776,23 @@ func TestModelCapabilitiesDatabaseMatrix(t *testing.T) {
 			request(http.MethodPost, "/api/models/", map[string]any{
 				"model_name": "deepseek-v4.1-flash-1m", "description": "Keep local description", "status": 1, "sync_official": 1,
 				"context_length": 131072, "max_output_tokens": 8192,
+				"architecture": map[string]any{"input_modalities": []string{"text", "image"}},
 			}, &saved)
 			require.True(t, saved.Success)
 			require.NotNil(t, saved.Data.ContextLength)
 			assert.EqualValues(t, 131072, *saved.Data.ContextLength)
 			id := saved.Data.Id
+			for range 2 {
+				require.NoError(t, db.AutoMigrate(&model.Model{}))
+			}
 			request(http.MethodGet, fmt.Sprintf("/api/models/%d", id), nil, &saved)
 			require.True(t, saved.Success)
 			require.NotNil(t, saved.Data.MaxOutputTokens)
 			assert.EqualValues(t, 8192, *saved.Data.MaxOutputTokens)
+			require.NotNil(t, saved.Data.Architecture)
+			assert.Equal(t, []string{"text", "image"}, saved.Data.Architecture.InputModalities)
 			window, output := int64(65536), int64(4096)
-			rule := model.Model{ModelName: "cap-rule-", NameRule: model.NameRulePrefix, Status: 1, ContextLength: &window, MaxOutputTokens: &output}
+			rule := model.Model{ModelName: "cap-rule-", NameRule: model.NameRulePrefix, Status: 1, ContextLength: &window, MaxOutputTokens: &output, Architecture: &dto.ModelArchitecture{InputModalities: []string{"text"}}}
 			require.NoError(t, rule.Insert())
 			private := model.Model{ModelName: "cap-private", Status: 1, ContextLength: &window}
 			require.NoError(t, private.Insert())
@@ -1804,18 +1810,24 @@ func TestModelCapabilitiesDatabaseMatrix(t *testing.T) {
 			assert.EqualValues(t, 131072, *entries["deepseek-v4.1-flash-1m"].ContextLength)
 			require.NotNil(t, entries["cap-rule-v1"].ContextLength)
 			assert.EqualValues(t, 65536, *entries["cap-rule-v1"].ContextLength)
+			require.NotNil(t, entries["cap-rule-v1"].Architecture)
+			assert.Equal(t, []string{"text"}, entries["cap-rule-v1"].Architecture.InputModalities)
+			require.NotNil(t, entries["deepseek-v4.1-flash-1m"].Architecture)
+			assert.Equal(t, []string{"text", "image"}, entries["deepseek-v4.1-flash-1m"].Architecture.InputModalities)
 			var detail dto.OpenAIModels
 			assert.Equal(t, http.StatusOK, request(http.MethodGet, "/v1/models/deepseek-v4.1-flash-1m", nil, &detail).Code)
 			assert.Equal(t, entries["deepseek-v4.1-flash-1m"], detail)
 			unknown := request(http.MethodGet, "/v1/models/cap-unknown", nil, nil)
 			assert.NotContains(t, unknown.Body.String(), "context_length")
 			assert.NotContains(t, unknown.Body.String(), "max_output_tokens")
+			assert.NotContains(t, unknown.Body.String(), "architecture")
 			// Model metadata must survive protocol-specific response conversion.
 			type capabilityEntry struct {
-				ID              string `json:"id"`
-				Name            string `json:"name"`
-				ContextLength   *int64 `json:"context_length"`
-				MaxOutputTokens *int64 `json:"max_output_tokens"`
+				Architecture    *dto.ModelArchitecture `json:"architecture"`
+				ID              string                 `json:"id"`
+				Name            string                 `json:"name"`
+				ContextLength   *int64                 `json:"context_length"`
+				MaxOutputTokens *int64                 `json:"max_output_tokens"`
 			}
 			for _, format := range []string{"anthropic", "gemini"} {
 				var catalog struct {
@@ -1834,6 +1846,7 @@ func TestModelCapabilitiesDatabaseMatrix(t *testing.T) {
 					expected := entries[name]
 					assert.Equal(t, expected.ContextLength, entry.ContextLength, format+":"+name)
 					assert.Equal(t, expected.MaxOutputTokens, entry.MaxOutputTokens, format+":"+name)
+					assert.Equal(t, expected.Architecture, entry.Architecture, format+":"+name)
 				}
 				var limited struct {
 					Data   []capabilityEntry
@@ -1846,6 +1859,7 @@ func TestModelCapabilitiesDatabaseMatrix(t *testing.T) {
 			request(http.MethodGet, "/v1/models/deepseek-v4.1-flash-1m?format=anthropic", nil, &anthropicDetail)
 			assert.Equal(t, detail.ContextLength, anthropicDetail.ContextLength)
 			assert.Equal(t, detail.MaxOutputTokens, anthropicDetail.MaxOutputTokens)
+			assert.Equal(t, detail.Architecture, anthropicDetail.Architecture)
 			var catalog struct {
 				Success bool
 				Data    []model.Pricing
@@ -1868,6 +1882,7 @@ func TestModelCapabilitiesDatabaseMatrix(t *testing.T) {
 				denied := request(http.MethodGet, path, nil, nil)
 				assert.Equal(t, http.StatusNotFound, denied.Code, path)
 				assert.NotContains(t, denied.Body.String(), "context_length")
+				assert.NotContains(t, denied.Body.String(), "architecture")
 			}
 			// Official metadata sync updates descriptions without replacing manual capabilities.
 			var local model.Model
@@ -1880,11 +1895,14 @@ func TestModelCapabilitiesDatabaseMatrix(t *testing.T) {
 			require.NoError(t, db.First(&local, id).Error)
 			require.NotNil(t, local.ContextLength)
 			assert.EqualValues(t, 131072, *local.ContextLength)
+			require.NotNil(t, local.Architecture)
+			assert.Equal(t, []string{"text", "image"}, local.Architecture.InputModalities)
 			// Explicit null clears a limit. Updating one value is reflected in the catalog.
 			saved.Data = model.Model{}
 			request(http.MethodPut, "/api/models/", map[string]any{
 				"id": id, "model_name": "deepseek-v4.1-flash-1m", "status": 1, "sync_official": 1,
 				"context_length": 262144, "max_output_tokens": nil,
+				"architecture": map[string]any{"input_modalities": []string{"text", "image", "audio", "video"}},
 			}, &saved)
 			require.True(t, saved.Success)
 			assert.Nil(t, saved.Data.MaxOutputTokens)
@@ -1893,6 +1911,32 @@ func TestModelCapabilitiesDatabaseMatrix(t *testing.T) {
 			require.NotNil(t, detail.ContextLength)
 			assert.EqualValues(t, 262144, *detail.ContextLength)
 			assert.Nil(t, detail.MaxOutputTokens)
+			require.NotNil(t, detail.Architecture)
+			assert.Equal(t, []string{"text", "image", "audio", "video"}, detail.Architecture.InputModalities)
+			// Clearing capabilities must persist and disappear from model discovery.
+			for _, architecture := range []any{nil, map[string]any{"input_modalities": []string{}}} {
+				request(http.MethodPut, "/api/models/", map[string]any{
+					"id": id, "model_name": "deepseek-v4.1-flash-1m", "status": 1, "sync_official": 1,
+					"context_length": 262144, "architecture": architecture,
+				}, &saved)
+				require.True(t, saved.Success)
+				cleared := request(http.MethodGet, "/v1/models/deepseek-v4.1-flash-1m", nil, nil)
+				assert.NotContains(t, cleared.Body.String(), "architecture")
+				local = model.Model{}
+				require.NoError(t, db.First(&local, id).Error)
+				assert.Nil(t, local.Architecture)
+			}
+			for i, modalities := range []any{[]string{"document"}, []string{"text", "text"}, []string{"TEXT"}, []string{""}, "text", []any{"text", 1}} {
+				var rejected struct{ Success bool }
+				request(http.MethodPost, "/api/models/", map[string]any{
+					"model_name": fmt.Sprintf("invalid-modalities-%d", i), "status": 1,
+					"architecture": map[string]any{"input_modalities": modalities},
+				}, &rejected)
+				assert.False(t, rejected.Success, "%v", modalities)
+				var count int64
+				require.NoError(t, db.Model(&model.Model{}).Where("model_name = ?", fmt.Sprintf("invalid-modalities-%d", i)).Count(&count).Error)
+				assert.Zero(t, count)
+			}
 			for i, limits := range []map[string]any{
 				{"context_length": -1}, {"context_length": 0}, {"context_length": 1.5},
 				{"context_length": int64(2147483648)}, {"context_length": 100, "max_output_tokens": 101},
@@ -1920,6 +1964,20 @@ func TestModelCapabilitiesDatabaseMatrix(t *testing.T) {
 			assert.EqualValues(t, 200, upgraded.UpdatedTime)
 			assert.Nil(t, upgraded.ContextLength)
 			assert.Nil(t, upgraded.MaxOutputTokens)
+			assert.Nil(t, upgraded.Architecture)
+			// Also upgrade the previous Tokenplan schema that already had token limits.
+			require.NoError(t, db.Model(&model.Model{}).Where("id = ?", legacy.Id).Updates(map[string]any{"context_length": 131072, "max_output_tokens": 8192}).Error)
+			require.NoError(t, db.Migrator().DropColumn(&model.Model{}, "Architecture"))
+			for range 2 {
+				require.NoError(t, db.AutoMigrate(&model.Model{}))
+			}
+			upgraded = model.Model{}
+			require.NoError(t, db.First(&upgraded, legacy.Id).Error)
+			require.NotNil(t, upgraded.ContextLength)
+			assert.EqualValues(t, 131072, *upgraded.ContextLength)
+			require.NotNil(t, upgraded.MaxOutputTokens)
+			assert.EqualValues(t, 8192, *upgraded.MaxOutputTokens)
+			assert.Nil(t, upgraded.Architecture)
 			assert.True(t, db.Migrator().HasIndex(&model.Model{}, "uk_model_name_delete_at"))
 			assert.True(t, db.Migrator().HasIndex(&model.Model{}, "idx_models_vendor_id"))
 			var duplicate struct{ Success bool }

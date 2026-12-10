@@ -666,6 +666,76 @@ describe('metadata editing', () => {
 })
 
 describe('model token limits', () => {
+  it('loads input modalities, saves text/image/audio/video, and clears the configuration', async () => {
+    vi.spyOn(api, 'get').mockImplementation(async (url) => {
+      if (url === '/api/models/7') {
+        return {
+          data: {
+            success: true,
+            data: {
+              ...model,
+              architecture: { input_modalities: ['text', 'image'] },
+            },
+          },
+        }
+      }
+      return { data: { success: true, data: { items: [] } } }
+    })
+    const put = vi.spyOn(api, 'put').mockResolvedValue({
+      data: { success: true, data: model },
+    })
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    render(
+      <QueryClientProvider client={client}>
+        <ModelMutateDrawer open currentRow={model} onOpenChange={() => {}} />
+      </QueryClientProvider>
+    )
+    const input = await screen.findByRole('combobox', {
+      name: 'Select input modalities',
+    })
+    const user = userEvent.setup()
+    await user.click(input)
+    expect(screen.getByRole('option', { name: 'text' })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    )
+    expect(screen.getByRole('option', { name: 'image' })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    )
+    await user.click(screen.getByRole('option', { name: 'audio' }))
+    await user.click(screen.getByRole('option', { name: 'video' }))
+    await user.keyboard('{Escape}')
+    await user.click(screen.getByRole('button', { name: 'Save metadata' }))
+    await waitFor(() =>
+      expect(put).toHaveBeenLastCalledWith(
+        '/api/models/',
+        expect.objectContaining({
+          architecture: {
+            input_modalities: ['text', 'image', 'audio', 'video'],
+          },
+        }),
+        expect.any(Object)
+      )
+    )
+    await user.click(input)
+    for (const modality of ['text', 'image', 'audio', 'video']) {
+      await user.click(screen.getByRole('option', { name: modality }))
+    }
+    await user.keyboard('{Escape}')
+    await user.click(screen.getByRole('button', { name: 'Save metadata' }))
+    await waitFor(() =>
+      expect(put).toHaveBeenLastCalledWith(
+        '/api/models/',
+        expect.objectContaining({ architecture: null }),
+        expect.any(Object)
+      )
+    )
+    client.clear()
+  })
+
   it('loads and saves administrator limits, and sends explicit null when a limit is cleared', async () => {
     useAuthStore.getState().auth.setUser({ id: 2, username: 'admin', role: 10 })
     vi.spyOn(api, 'get').mockImplementation(async (url) => {

@@ -271,6 +271,7 @@ func getAccessibleOpenAIModels(c *gin.Context) ([]dto.OpenAIModels, error) {
 		entry := buildOpenAIModel(modelName, ownerByModel)
 		if meta := metadata[modelName]; meta != nil {
 			entry.ContextLength, entry.MaxOutputTokens = meta.ContextLength, meta.MaxOutputTokens
+			entry.Architecture = meta.Architecture
 		}
 		userOpenAiModels = append(userOpenAiModels, entry)
 	}
@@ -290,6 +291,7 @@ func ListModels(c *gin.Context, modelType int) {
 		useranthropicModels := make([]dto.AnthropicModel, len(userOpenAiModels))
 		for i, model := range userOpenAiModels {
 			useranthropicModels[i] = dto.AnthropicModel{
+				Architecture:    model.Architecture,
 				ContextLength:   model.ContextLength,
 				MaxOutputTokens: model.MaxOutputTokens,
 				ID:              model.Id,
@@ -314,6 +316,7 @@ func ListModels(c *gin.Context, modelType int) {
 		userGeminiModels := make([]dto.GeminiModel, len(userOpenAiModels))
 		for i, model := range userOpenAiModels {
 			userGeminiModels[i] = dto.GeminiModel{
+				Architecture:    model.Architecture,
 				ContextLength:   model.ContextLength,
 				MaxOutputTokens: model.MaxOutputTokens,
 				Name:            model.Id,
@@ -376,6 +379,7 @@ func RetrieveModel(c *gin.Context, modelType int) {
 		}
 		if modelType == constant.ChannelTypeAnthropic {
 			c.JSON(http.StatusOK, dto.AnthropicModel{
+				Architecture:    entry.Architecture,
 				ContextLength:   entry.ContextLength,
 				MaxOutputTokens: entry.MaxOutputTokens,
 				ID:              entry.Id,

@@ -317,7 +317,7 @@ export function EmailSettingsSection({
                         {...field}
                         autoComplete='off'
                         disabled={isSaving}
-                        placeholder='BestLoongAI'
+                        placeholder='Tokenplan'
                       />
                     </FormControl>
                     <FormDescription>
@@ -546,7 +546,7 @@ export function EmailSettingsSection({
                     <FormControl>
                       <Input
                         autoComplete='off'
-                        placeholder='BestLoongAI <noreply@example.com>'
+                        placeholder='Tokenplan <noreply@example.com>'
                         {...field}
                         onChange={(event) => field.onChange(event.target.value)}
                       />

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 
 	"gorm.io/gorm"
 )
@@ -33,21 +34,22 @@ type BoundChannel struct {
 }
 
 type Model struct {
-	ContextLength      *int64         `json:"context_length,omitempty" gorm:"type:bigint"`
-	MaxOutputTokens    *int64         `json:"max_output_tokens,omitempty" gorm:"type:bigint"`
-	Id                 int            `json:"id"`
-	ModelName          string         `json:"model_name" gorm:"size:128;not null;uniqueIndex:uk_model_name_delete_at,priority:1"`
-	Description        string         `json:"description,omitempty" gorm:"type:text"`
-	Icon               string         `json:"icon,omitempty" gorm:"type:varchar(128)"`
-	Tags               string         `json:"tags,omitempty" gorm:"type:varchar(255)"`
-	VendorID           int            `json:"vendor_id,omitempty" gorm:"index"`
-	Endpoints          string         `json:"endpoints,omitempty" gorm:"type:text"`
-	SupportedEndpoints []string       `json:"supported_endpoints,omitempty" gorm:"-"`
-	Status             int            `json:"status" gorm:"default:1"`
-	SyncOfficial       int            `json:"sync_official" gorm:"default:1"`
-	CreatedTime        int64          `json:"created_time" gorm:"bigint"`
-	UpdatedTime        int64          `json:"updated_time" gorm:"bigint"`
-	DeletedAt          gorm.DeletedAt `json:"-" gorm:"index;uniqueIndex:uk_model_name_delete_at,priority:2"`
+	Architecture       *dto.ModelArchitecture `json:"architecture,omitempty" gorm:"serializer:json;type:text"`
+	ContextLength      *int64                 `json:"context_length,omitempty" gorm:"type:bigint"`
+	MaxOutputTokens    *int64                 `json:"max_output_tokens,omitempty" gorm:"type:bigint"`
+	Id                 int                    `json:"id"`
+	ModelName          string                 `json:"model_name" gorm:"size:128;not null;uniqueIndex:uk_model_name_delete_at,priority:1"`
+	Description        string                 `json:"description,omitempty" gorm:"type:text"`
+	Icon               string                 `json:"icon,omitempty" gorm:"type:varchar(128)"`
+	Tags               string                 `json:"tags,omitempty" gorm:"type:varchar(255)"`
+	VendorID           int                    `json:"vendor_id,omitempty" gorm:"index"`
+	Endpoints          string                 `json:"endpoints,omitempty" gorm:"type:text"`
+	SupportedEndpoints []string               `json:"supported_endpoints,omitempty" gorm:"-"`
+	Status             int                    `json:"status" gorm:"default:1"`
+	SyncOfficial       int                    `json:"sync_official" gorm:"default:1"`
+	CreatedTime        int64                  `json:"created_time" gorm:"bigint"`
+	UpdatedTime        int64                  `json:"updated_time" gorm:"bigint"`
+	DeletedAt          gorm.DeletedAt         `json:"-" gorm:"index;uniqueIndex:uk_model_name_delete_at,priority:2"`
 
 	BoundChannels []BoundChannel `json:"bound_channels,omitempty" gorm:"-"`
 	EnableGroups  []string       `json:"enable_groups,omitempty" gorm:"-"`
@@ -186,7 +188,7 @@ func GetModelMetadata(names []string) (map[string]*Model, error) {
 	return resolveModelMetadata(records, names), nil
 }
 
-// ValidateCapabilities validates administrator-provided token limits, not request budgets.
+// ValidateCapabilities validates administrator-provided model capabilities, not request budgets.
 func (mi *Model) ValidateCapabilities() error {
 	for _, limit := range []*int64{mi.ContextLength, mi.MaxOutputTokens} {
 		if limit != nil && (*limit <= 0 || *limit > 2147483647) {
@@ -195,6 +197,23 @@ func (mi *Model) ValidateCapabilities() error {
 	}
 	if mi.ContextLength != nil && mi.MaxOutputTokens != nil && *mi.MaxOutputTokens > *mi.ContextLength {
 		return errors.New("Maximum output tokens cannot exceed the context window")
+	}
+	if mi.Architecture != nil {
+		seen := make(map[string]bool)
+		for _, modality := range mi.Architecture.InputModalities {
+			switch modality {
+			case "text", "image", "audio", "video":
+			default:
+				return errors.New("Input modalities must be unique values from text, image, audio, video")
+			}
+			if seen[modality] {
+				return errors.New("Input modalities must be unique values from text, image, audio, video")
+			}
+			seen[modality] = true
+		}
+		if len(mi.Architecture.InputModalities) == 0 {
+			mi.Architecture = nil
+		}
 	}
 	return nil
 }
@@ -298,7 +317,7 @@ func (mi *Model) Update() error {
 		}
 		mi.UpdatedTime = common.GetTimestamp()
 		return tx.Model(&Model{}).Where("id = ?", mi.Id).
-			Select("model_name", "description", "icon", "tags", "vendor_id", "endpoints", "status", "sync_official", "name_rule", "context_length", "max_output_tokens", "updated_time").Updates(mi).Error
+			Select("model_name", "description", "icon", "tags", "vendor_id", "endpoints", "status", "sync_official", "name_rule", "context_length", "max_output_tokens", "architecture", "updated_time").Updates(mi).Error
 	})
 }
 

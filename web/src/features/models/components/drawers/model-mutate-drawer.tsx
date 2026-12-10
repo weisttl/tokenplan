@@ -36,6 +36,7 @@ import { ErrorState } from '@/components/error-state'
 import { JsonEditor } from '@/components/json-editor'
 import { LoadingState } from '@/components/loading-state'
 import { LobeIconField } from '@/components/lobe-icon-field'
+import { MultiSelect } from '@/components/multi-select'
 import { TagInput } from '@/components/tag-input'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -80,7 +81,7 @@ import {
   transformFormDataToModelPayload,
   type ModelFormValues,
 } from '../../lib/model-form'
-import type { Model } from '../../types'
+import { INPUT_MODALITIES, type Model } from '../../types'
 import { ModelConnections } from '../model-connections'
 
 export function ModelMutateDrawer(props: {
@@ -486,6 +487,32 @@ export function ModelMutateDrawer(props: {
                           )}
                         />
                       </div>
+                      <FormField
+                        control={form.control}
+                        name='input_modalities'
+                        render={({ field }) => (
+                          <FormItem>
+                            <FormLabel>{t('Input modalities')}</FormLabel>
+                            <FormControl>
+                              <MultiSelect
+                                options={INPUT_MODALITIES.map((value) => ({
+                                  value,
+                                  label: value,
+                                }))}
+                                selected={field.value ?? []}
+                                onChange={field.onChange}
+                                placeholder={t('Select input modalities')}
+                              />
+                            </FormControl>
+                            <FormDescription>
+                              {t(
+                                'Select the input types supported by the upstream model. Leave empty if unknown. Published as architecture.input_modalities and preserved during metadata sync.'
+                              )}
+                            </FormDescription>
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
                     </SideDrawerSection>
 
                     {/* Matching Configuration */}

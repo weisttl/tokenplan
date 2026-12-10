@@ -18,6 +18,7 @@ import { STATUS_QUERY_KEY } from '@/lib/status-query'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { InternalHome } from '../components/internal-home'
+import { Hero } from '../components/sections/hero'
 import { Home } from '../index'
 
 const clients: QueryClient[] = []
@@ -176,6 +177,45 @@ it('migrates the previous site brand and preserves explicit custom branding', ()
     systemName: 'Team console',
     logo: '/team.svg',
   })
+})
+
+it.each([
+  [' BestLoongAI ', '/bestloongai-logo.svg?v=2'],
+  ['bestloongai', 'https://legacy.example.com/bestloongai-logo.svg'],
+  ['BESTLOONGAI', 'https://legacy.example.com/bestloongai-logo.svg#logo'],
+])('migrates cached legacy brand variants: %s', (name, logo) => {
+  expect(resolveSystemBrand(name, logo)).toEqual({
+    systemName: DEFAULT_SYSTEM_NAME,
+    logo: '/gtht-favicon.ico',
+  })
+})
+
+it('uses the workspace brand in the alternative homepage hero', async () => {
+  renderHome(false, 'https://gateway.example.com', false, <Hero />)
+  expect(
+    await screen.findByRole('heading', { level: 1, name: 'Token plan' })
+  ).toBeVisible()
+  expect(screen.getByAltText('国泰海通 GUOTAI HAITONG')).toHaveAttribute(
+    'src',
+    '/gtht-logo.svg'
+  )
+  expect(screen.queryByAltText('BestLoongAI')).not.toBeInTheDocument()
+})
+
+it('does not display the previous site brand in any interface language', () => {
+  const locales = import.meta.glob<{ translation: Record<string, string> }>(
+    '/src/i18n/locales/*.json',
+    { eager: true, import: 'default' }
+  )
+  expect(Object.keys(locales)).toHaveLength(7)
+  for (const [locale, data] of Object.entries(locales)) {
+    expect(
+      Object.values(data.translation).filter((value) =>
+        /bestloongai/i.test(value)
+      ),
+      locale
+    ).toEqual([])
+  }
 })
 
 it('quotes configured endpoint paths as shell literals in the HTTP example', async () => {

@@ -35,7 +35,11 @@ export interface BoundChannel {
  */
 export type ModelSquareState = 'visible' | 'unavailable' | 'hidden' | 'partial'
 
+export const INPUT_MODALITIES = ['text', 'image', 'audio', 'video'] as const
+export type InputModality = (typeof INPUT_MODALITIES)[number]
+
 export interface Model {
+  architecture?: { input_modalities: InputModality[] } | null
   context_length?: number | null
   max_output_tokens?: number | null
   square_state?: ModelSquareState
