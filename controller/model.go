@@ -290,10 +290,12 @@ func ListModels(c *gin.Context, modelType int) {
 		useranthropicModels := make([]dto.AnthropicModel, len(userOpenAiModels))
 		for i, model := range userOpenAiModels {
 			useranthropicModels[i] = dto.AnthropicModel{
-				ID:          model.Id,
-				CreatedAt:   time.Unix(int64(model.Created), 0).UTC().Format(time.RFC3339),
-				DisplayName: model.Id,
-				Type:        "model",
+				ContextLength:   model.ContextLength,
+				MaxOutputTokens: model.MaxOutputTokens,
+				ID:              model.Id,
+				CreatedAt:       time.Unix(int64(model.Created), 0).UTC().Format(time.RFC3339),
+				DisplayName:     model.Id,
+				Type:            "model",
 			}
 		}
 		firstID := ""
@@ -312,8 +314,10 @@ func ListModels(c *gin.Context, modelType int) {
 		userGeminiModels := make([]dto.GeminiModel, len(userOpenAiModels))
 		for i, model := range userOpenAiModels {
 			userGeminiModels[i] = dto.GeminiModel{
-				Name:        model.Id,
-				DisplayName: model.Id,
+				ContextLength:   model.ContextLength,
+				MaxOutputTokens: model.MaxOutputTokens,
+				Name:            model.Id,
+				DisplayName:     model.Id,
 			}
 		}
 		c.JSON(200, gin.H{
@@ -372,8 +376,12 @@ func RetrieveModel(c *gin.Context, modelType int) {
 		}
 		if modelType == constant.ChannelTypeAnthropic {
 			c.JSON(http.StatusOK, dto.AnthropicModel{
-				ID: entry.Id, CreatedAt: time.Unix(int64(entry.Created), 0).UTC().Format(time.RFC3339),
-				DisplayName: entry.Id, Type: "model",
+				ContextLength:   entry.ContextLength,
+				MaxOutputTokens: entry.MaxOutputTokens,
+				ID:              entry.Id,
+				CreatedAt:       time.Unix(int64(entry.Created), 0).UTC().Format(time.RFC3339),
+				DisplayName:     entry.Id,
+				Type:            "model",
 			})
 		} else {
 			c.JSON(http.StatusOK, entry)

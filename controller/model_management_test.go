@@ -1713,9 +1713,9 @@ func TestModelCapabilitiesDatabaseMatrix(t *testing.T) {
 			}
 			user := model.User{Username: "capability-user", Group: "team", Status: 1, Role: 1}
 			require.NoError(t, db.Create(&user).Error)
-			channel := model.Channel{Type: 1, Status: 1, Name: "capabilities", Models: "cap-exact,cap-rule-v1,cap-unknown", Group: "team", Key: "test-only"}
+			channel := model.Channel{Type: 1, Status: 1, Name: "capabilities", Models: "deepseek-v4.1-flash-1m,cap-rule-v1,cap-unknown", Group: "team", Key: "test-only"}
 			require.NoError(t, db.Create(&channel).Error)
-			for _, name := range []string{"cap-exact", "cap-rule-v1", "cap-unknown"} {
+			for _, name := range []string{"deepseek-v4.1-flash-1m", "cap-rule-v1", "cap-unknown"} {
 				require.NoError(t, db.Create(&model.Ability{ChannelId: channel.Id, Model: name, Group: "team", Enabled: true}).Error)
 			}
 			router := gin.New()
@@ -1725,12 +1725,27 @@ func TestModelCapabilitiesDatabaseMatrix(t *testing.T) {
 				common.SetContextKey(c, constant.ContextKeyUserGroup, "team")
 				if c.Query("limited") == "true" {
 					common.SetContextKey(c, constant.ContextKeyTokenModelLimitEnabled, true)
-					common.SetContextKey(c, constant.ContextKeyTokenModelLimit, map[string]bool{"cap-exact": true})
+					common.SetContextKey(c, constant.ContextKeyTokenModelLimit, map[string]bool{"deepseek-v4.1-flash-1m": true})
 				}
 				c.Next()
 			})
-			router.GET("/v1/models", func(c *gin.Context) { ListModels(c, constant.ChannelTypeOpenAI) })
-			router.GET("/v1/models/:model", func(c *gin.Context) { RetrieveModel(c, constant.ChannelTypeOpenAI) })
+			router.GET("/v1/models", func(c *gin.Context) {
+				format := constant.ChannelTypeOpenAI
+				if c.GetHeader("x-api-key") != "" && c.GetHeader("anthropic-version") != "" {
+					format = constant.ChannelTypeAnthropic
+				}
+				if c.GetHeader("x-goog-api-key") != "" && format != constant.ChannelTypeAnthropic {
+					format = constant.ChannelTypeGemini
+				}
+				ListModels(c, format)
+			})
+			router.GET("/v1/models/:model", func(c *gin.Context) {
+				format := constant.ChannelTypeOpenAI
+				if c.GetHeader("x-api-key") != "" && c.GetHeader("anthropic-version") != "" {
+					format = constant.ChannelTypeAnthropic
+				}
+				RetrieveModel(c, format)
+			})
 			router.GET("/api/pricing", GetPricing)
 			router.GET("/api/models/:id", GetModelMeta)
 			router.POST("/api/models/", CreateModelMeta)
@@ -1740,6 +1755,13 @@ func TestModelCapabilitiesDatabaseMatrix(t *testing.T) {
 				require.NoError(t, err)
 				req := httptest.NewRequest(method, path, bytes.NewReader(raw))
 				req.Header.Set("Content-Type", "application/json")
+				if strings.Contains(path, "format=anthropic") {
+					req.Header.Set("x-api-key", "test-only")
+					req.Header.Set("anthropic-version", "2023-06-01")
+				}
+				if strings.Contains(path, "format=gemini") {
+					req.Header.Set("x-goog-api-key", "test-only")
+				}
 				response := httptest.NewRecorder()
 				router.ServeHTTP(response, req)
 				if output != nil {
@@ -1752,7 +1774,7 @@ func TestModelCapabilitiesDatabaseMatrix(t *testing.T) {
 				Data    model.Model
 			}
 			request(http.MethodPost, "/api/models/", map[string]any{
-				"model_name": "cap-exact", "description": "Keep local description", "status": 1, "sync_official": 1,
+				"model_name": "deepseek-v4.1-flash-1m", "description": "Keep local description", "status": 1, "sync_official": 1,
 				"context_length": 131072, "max_output_tokens": 8192,
 			}, &saved)
 			require.True(t, saved.Success)
@@ -1778,16 +1800,52 @@ func TestModelCapabilitiesDatabaseMatrix(t *testing.T) {
 				entries[entry.Id] = entry
 			}
 			require.Len(t, entries, 3)
-			require.NotNil(t, entries["cap-exact"].ContextLength)
-			assert.EqualValues(t, 131072, *entries["cap-exact"].ContextLength)
+			require.NotNil(t, entries["deepseek-v4.1-flash-1m"].ContextLength)
+			assert.EqualValues(t, 131072, *entries["deepseek-v4.1-flash-1m"].ContextLength)
 			require.NotNil(t, entries["cap-rule-v1"].ContextLength)
 			assert.EqualValues(t, 65536, *entries["cap-rule-v1"].ContextLength)
 			var detail dto.OpenAIModels
-			assert.Equal(t, http.StatusOK, request(http.MethodGet, "/v1/models/cap-exact", nil, &detail).Code)
-			assert.Equal(t, entries["cap-exact"], detail)
+			assert.Equal(t, http.StatusOK, request(http.MethodGet, "/v1/models/deepseek-v4.1-flash-1m", nil, &detail).Code)
+			assert.Equal(t, entries["deepseek-v4.1-flash-1m"], detail)
 			unknown := request(http.MethodGet, "/v1/models/cap-unknown", nil, nil)
 			assert.NotContains(t, unknown.Body.String(), "context_length")
 			assert.NotContains(t, unknown.Body.String(), "max_output_tokens")
+			// Model metadata must survive protocol-specific response conversion.
+			type capabilityEntry struct {
+				ID              string `json:"id"`
+				Name            string `json:"name"`
+				ContextLength   *int64 `json:"context_length"`
+				MaxOutputTokens *int64 `json:"max_output_tokens"`
+			}
+			for _, format := range []string{"anthropic", "gemini"} {
+				var catalog struct {
+					Data   []capabilityEntry
+					Models []capabilityEntry
+				}
+				response := request(http.MethodGet, "/v1/models?format="+format, nil, &catalog)
+				require.Equal(t, http.StatusOK, response.Code)
+				models := append(catalog.Data, catalog.Models...)
+				require.Len(t, models, 3)
+				for _, entry := range models {
+					name := entry.ID
+					if name == "" {
+						name = entry.Name
+					}
+					expected := entries[name]
+					assert.Equal(t, expected.ContextLength, entry.ContextLength, format+":"+name)
+					assert.Equal(t, expected.MaxOutputTokens, entry.MaxOutputTokens, format+":"+name)
+				}
+				var limited struct {
+					Data   []capabilityEntry
+					Models []capabilityEntry
+				}
+				request(http.MethodGet, "/v1/models?limited=true&format="+format, nil, &limited)
+				require.Len(t, append(limited.Data, limited.Models...), 1)
+			}
+			var anthropicDetail capabilityEntry
+			request(http.MethodGet, "/v1/models/deepseek-v4.1-flash-1m?format=anthropic", nil, &anthropicDetail)
+			assert.Equal(t, detail.ContextLength, anthropicDetail.ContextLength)
+			assert.Equal(t, detail.MaxOutputTokens, anthropicDetail.MaxOutputTokens)
 			var catalog struct {
 				Success bool
 				Data    []model.Pricing
@@ -1796,7 +1854,7 @@ func TestModelCapabilitiesDatabaseMatrix(t *testing.T) {
 			require.True(t, catalog.Success)
 			found := false
 			for _, entry := range catalog.Data {
-				if entry.ModelName == "cap-exact" {
+				if entry.ModelName == "deepseek-v4.1-flash-1m" {
 					found = true
 					require.NotNil(t, entry.ContextLength)
 					assert.EqualValues(t, 131072, *entry.ContextLength)
@@ -1805,7 +1863,7 @@ func TestModelCapabilitiesDatabaseMatrix(t *testing.T) {
 			require.True(t, found)
 			request(http.MethodGet, "/v1/models?limited=true", nil, &listing)
 			require.Len(t, listing.Data, 1)
-			assert.Equal(t, "cap-exact", listing.Data[0].Id)
+			assert.Equal(t, "deepseek-v4.1-flash-1m", listing.Data[0].Id)
 			for _, path := range []string{"/v1/models/cap-rule-v1?limited=true", "/v1/models/cap-private", "/v1/models/gpt-4", "/v1/models/not-configured"} {
 				denied := request(http.MethodGet, path, nil, nil)
 				assert.Equal(t, http.StatusNotFound, denied.Code, path)
@@ -1815,7 +1873,7 @@ func TestModelCapabilitiesDatabaseMatrix(t *testing.T) {
 			var local model.Model
 			require.NoError(t, db.First(&local, id).Error)
 			_, err := model.ApplyMetadataSync([]model.MetadataSyncUpdate{{
-				MetadataSyncSelection: model.MetadataSyncSelection{ModelName: "cap-exact", RecordVersion: model.MetadataRecordVersion(&local, nil, nil), Fields: []string{"description"}},
+				MetadataSyncSelection: model.MetadataSyncSelection{ModelName: "deepseek-v4.1-flash-1m", RecordVersion: model.MetadataRecordVersion(&local, nil, nil), Fields: []string{"description"}},
 				Values:                model.MetadataValues{Description: "Synced description", Status: 1},
 			}}, nil)
 			require.NoError(t, err)
@@ -1825,13 +1883,13 @@ func TestModelCapabilitiesDatabaseMatrix(t *testing.T) {
 			// Explicit null clears a limit. Updating one value is reflected in the catalog.
 			saved.Data = model.Model{}
 			request(http.MethodPut, "/api/models/", map[string]any{
-				"id": id, "model_name": "cap-exact", "status": 1, "sync_official": 1,
+				"id": id, "model_name": "deepseek-v4.1-flash-1m", "status": 1, "sync_official": 1,
 				"context_length": 262144, "max_output_tokens": nil,
 			}, &saved)
 			require.True(t, saved.Success)
 			assert.Nil(t, saved.Data.MaxOutputTokens)
 			detail = dto.OpenAIModels{}
-			request(http.MethodGet, "/v1/models/cap-exact", nil, &detail)
+			request(http.MethodGet, "/v1/models/deepseek-v4.1-flash-1m", nil, &detail)
 			require.NotNil(t, detail.ContextLength)
 			assert.EqualValues(t, 262144, *detail.ContextLength)
 			assert.Nil(t, detail.MaxOutputTokens)
