@@ -212,6 +212,7 @@ export function ApiKeysMutateDrawer({
         getApiKeyFormDefaultValues(defaultUseAutoGroup && backendHasAuto)
       )
       setInitializedTarget(null)
+      setAdvancedOpen(false)
       return
     }
     if (
@@ -229,6 +230,7 @@ export function ApiKeysMutateDrawer({
     if (initializedTarget === target) return
     if (isUpdate && currentRow) {
       if (apiKeyData?.success && apiKeyData.data) {
+        setAdvancedOpen(Boolean(apiKeyData.data.device_id))
         form.reset(
           transformApiKeyToFormDefaults(
             apiKeyData.data,
@@ -741,6 +743,31 @@ export function ApiKeysMutateDrawer({
                           <FormDescription>
                             {t(
                               'Do not over-trust this feature. IP may be spoofed. Please use with nginx, CDN and other gateways.'
+                            )}
+                          </FormDescription>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+
+                    <FormField
+                      control={form.control}
+                      name='device_id'
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>{t('Bound device ID')}</FormLabel>
+                          <FormControl>
+                            <Input
+                              {...field}
+                              value={field.value ?? ''}
+                              placeholder={t('e.g. workstation-001')}
+                              autoComplete='off'
+                              spellCheck={false}
+                            />
+                          </FormControl>
+                          <FormDescription>
+                            {t(
+                              'Send this value in X-Device-ID. Leave empty to allow any device. This is a client-supplied identifier and can be copied.'
                             )}
                           </FormDescription>
                           <FormMessage />

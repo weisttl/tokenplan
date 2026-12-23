@@ -2,6 +2,7 @@ package controller
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -17,11 +18,16 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/relay"
+	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
+	"github.com/go-redis/redis/v8"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/driver/mysql"
@@ -707,6 +713,190 @@ func TestGetTokenUsageFollowsTheUserQuotaSwitchAndIPWhitelist(t *testing.T) {
 	}
 }
 
+func TestTokenDeviceBindingDatabaseMatrix(t *testing.T) {
+	for _, dialect := range []struct{ kind, env string }{{"sqlite", ""}, {"mysql", "TEST_MYSQL_DSN"}, {"postgres", "TEST_POSTGRES_DSN"}} {
+		t.Run(dialect.kind, func(t *testing.T) {
+			if dialect.env != "" && os.Getenv(dialect.env) == "" {
+				t.Skip("set " + dialect.env)
+			}
+			db := modelManagementDB(t, dialect.kind, os.Getenv(dialect.env))
+			for range 2 {
+				require.NoError(t, db.AutoMigrate(&model.Token{}))
+			}
+			owner := model.User{Username: "device-owner", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Group: "default", AuthVersion: 1, AffCode: "device-owner"}
+			require.NoError(t, db.Create(&owner).Error)
+			payload := map[string]any{"name": "device-key", "expired_time": -1, "unlimited_quota": true, "status": common.TokenStatusEnabled, "device_id": " Workstation-01 "}
+			c, recorder := newAuthenticatedContext(t, http.MethodPost, "/api/token/", payload, owner.Id)
+			AddToken(c)
+			require.True(t, decodeAPIResponse(t, recorder).Success)
+			var token model.Token
+			require.NoError(t, db.Where("name = ?", "device-key").First(&token).Error)
+			assert.Equal(t, "Workstation-01", token.DeviceID)
+			payload["id"] = token.Id
+			for range 2 {
+				require.NoError(t, db.AutoMigrate(&model.Token{}))
+			}
+			for _, userID := range []int{owner.Id, owner.Id + 100} {
+				readContext, response := newAuthenticatedContext(t, http.MethodGet, fmt.Sprintf("/api/token/%d", token.Id), nil, userID)
+				readContext.Params = gin.Params{{Key: "id", Value: strconv.Itoa(token.Id)}}
+				GetToken(readContext)
+				body := decodeAPIResponse(t, response)
+				if userID == owner.Id {
+					require.True(t, body.Success)
+					var returned model.Token
+					require.NoError(t, common.Unmarshal(body.Data, &returned))
+					assert.Equal(t, token.DeviceID, returned.DeviceID)
+					assert.NotEqual(t, token.Key, returned.Key)
+				} else {
+					assert.False(t, body.Success)
+				}
+			}
+			engine := gin.New()
+			var wsRunner relay.ResponsesWSRequestRunner
+			handler := func(c *gin.Context) {
+				if common.GetContextKeyString(c, constant.ContextKeyTokenDeviceID) != "" {
+					assert.Empty(t, c.Request.Header.Values(common.DeviceIDHeader), "a bound key's gateway-only header must not reach relay or header overrides")
+				}
+				c.JSON(http.StatusOK, gin.H{"ok": true, "device_header": c.Request.Header.Get(common.DeviceIDHeader)})
+			}
+			engine.GET("/v1/models", middleware.TokenAuth(), handler)
+			engine.POST("/v1/chat/completions", middleware.TokenAuth(), handler)
+			engine.GET("/v1/responses", middleware.TokenAuth(), func(c *gin.Context) {
+				wsRunner = newResponsesWSRequestRunner(c)
+				c.Status(http.StatusOK)
+			})
+			engine.GET("/api/usage/token/", middleware.TokenAuthReadOnly(), GetTokenUsage)
+			engine.GET("/api/log/token", middleware.TokenAuthReadOnly(), handler)
+			request := func(method, path string, values []string) *httptest.ResponseRecorder {
+				req := httptest.NewRequest(method, path, nil)
+				req.Header.Set("Authorization", "Bearer sk-"+token.Key)
+				req.Header.Set("Accept-Language", "en")
+				for _, value := range values {
+					req.Header.Add(common.DeviceIDHeader, value)
+				}
+				response := httptest.NewRecorder()
+				engine.ServeHTTP(response, req)
+				return response
+			}
+			for _, endpoint := range []struct{ method, path string }{{"GET", "/v1/models"}, {"POST", "/v1/chat/completions"}, {"GET", "/api/usage/token/"}, {"GET", "/api/log/token"}, {"GET", "/v1/responses"}} {
+				for _, values := range [][]string{nil, {"other-device"}, {"workstation-01"}, {"Workstation-01", "Workstation-01"}, {"Workstation-01,other-device"}} {
+					response := request(endpoint.method, endpoint.path, values)
+					assert.Equal(t, http.StatusForbidden, response.Code, "%s: %v", endpoint.path, values)
+					assert.NotContains(t, response.Body.String(), "Workstation-01")
+					assert.NotContains(t, response.Body.String(), token.Key)
+				}
+				assert.Equal(t, http.StatusOK, request(endpoint.method, endpoint.path, []string{"Workstation-01"}).Code, endpoint.path)
+			}
+			require.NotNil(t, wsRunner)
+			frame := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(`{"model":"fixture"}`))
+			require.Nil(t, wsRunner(frame, "device-frame", func(c *gin.Context) *types.NewAPIError {
+				assert.Empty(t, c.Request.Header.Values(common.DeviceIDHeader))
+				assert.Equal(t, "Workstation-01", common.GetContextKeyString(c, constant.ContextKeyTokenDeviceID))
+				return nil
+			}))
+			// Restriction changes must invalidate preheated Redis snapshots.
+			previousRDB := common.RDB
+			server := miniredis.RunT(t)
+			client := redis.NewClient(&redis.Options{Addr: server.Addr(), MaxRetries: -1})
+			common.RDB, common.RedisEnabled = client, true
+			t.Cleanup(func() { common.RDB = previousRDB; _ = client.Close() })
+			cached, err := model.GetTokenByKey(token.Key, false)
+			require.NoError(t, err)
+			assert.Equal(t, "Workstation-01", cached.DeviceID)
+			cached, err = model.GetTokenByKey(token.Key, false)
+			require.NoError(t, err)
+			assert.Equal(t, "Workstation-01", cached.DeviceID)
+			cacheKeys, err := client.Keys(context.Background(), "token:*").Result()
+			require.NoError(t, err)
+			require.Len(t, cacheKeys, 1)
+			assert.Equal(t, "Workstation-01", client.HGet(context.Background(), cacheKeys[0], "DeviceID").Val())
+			assert.Positive(t, server.TTL(cacheKeys[0]), "adding a device field must preserve the cache TTL")
+			payload["device_id"] = "Workstation-02"
+			c, recorder = newAuthenticatedContext(t, http.MethodPut, "/api/token/", payload, owner.Id)
+			UpdateToken(c)
+			require.True(t, decodeAPIResponse(t, recorder).Success)
+			assert.Equal(t, http.StatusForbidden, request("GET", "/v1/models", []string{"Workstation-01"}).Code)
+			assert.Equal(t, http.StatusOK, request("GET", "/v1/models", []string{"Workstation-02"}).Code)
+			frame = httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(`{"model":"fixture"}`))
+			frameError := wsRunner(frame, "rebound-device-frame", func(c *gin.Context) *types.NewAPIError {
+				t.Error("a frame from the previous device must not relay")
+				return nil
+			})
+			require.NotNil(t, frameError)
+			assert.Equal(t, http.StatusForbidden, frameError.StatusCode)
+			// Older clients that omit the field, and status-only requests, preserve it.
+			delete(payload, "device_id")
+			for _, path := range []string{"/api/token/", "/api/token/?status_only=true"} {
+				c, recorder = newAuthenticatedContext(t, http.MethodPut, path, payload, owner.Id)
+				UpdateToken(c)
+				require.True(t, decodeAPIResponse(t, recorder).Success)
+				assert.Equal(t, http.StatusForbidden, request("GET", "/v1/models", nil).Code)
+			}
+			payload["device_id"] = "forged-device"
+			c, recorder = newAuthenticatedContext(t, http.MethodPut, "/api/token/", payload, owner.Id+100)
+			UpdateToken(c)
+			assert.False(t, decodeAPIResponse(t, recorder).Success)
+			for _, invalid := range []string{"device with spaces", "device,other", "设备", strings.Repeat("d", 129), "device\nother"} {
+				payload["device_id"] = invalid
+				c, recorder = newAuthenticatedContext(t, http.MethodPut, "/api/token/", payload, owner.Id)
+				UpdateToken(c)
+				assert.False(t, decodeAPIResponse(t, recorder).Success)
+				assert.Equal(t, http.StatusOK, request("GET", "/v1/models", []string{"Workstation-02"}).Code)
+			}
+			// Clearing the restriction permits requests without a device header.
+			payload["device_id"] = ""
+			c, recorder = newAuthenticatedContext(t, http.MethodPut, "/api/token/", payload, owner.Id)
+			UpdateToken(c)
+			require.True(t, decodeAPIResponse(t, recorder).Success)
+			assert.Equal(t, http.StatusOK, request("GET", "/v1/models", nil).Code)
+			unbound := request("GET", "/v1/models", []string{"arbitrary-device"})
+			assert.Equal(t, http.StatusOK, unbound.Code)
+			assert.Contains(t, unbound.Body.String(), `"device_header":"arbitrary-device"`, "unbound keys must retain their existing header forwarding behavior")
+			for _, endpoint := range []struct{ method, path string }{{"GET", "/v1/models"}, {"POST", "/v1/chat/completions"}, {"GET", "/api/usage/token/"}, {"GET", "/api/log/token"}, {"GET", "/v1/responses"}} {
+				for _, values := range [][]string{nil, {"another-device"}, {"device,other"}, {"first", "second"}} {
+					assert.Equal(t, http.StatusOK, request(endpoint.method, endpoint.path, values).Code, "unbound key: %s %v", endpoint.path, values)
+				}
+			}
+			token = model.Token{}
+			require.NoError(t, db.First(&token, payload["id"]).Error)
+			assert.Empty(t, token.DeviceID, "an unbound key must not bind itself on first use")
+			// A Redis outage cannot silently save a stricter binding over a stale cache.
+			server.Close()
+			token.DeviceID = "Workstation-03"
+			require.Error(t, token.Update())
+			common.RedisEnabled = false
+			token = model.Token{}
+			require.NoError(t, db.First(&token, payload["id"]).Error)
+			assert.Empty(t, token.DeviceID)
+			// Upgrade both the previous Tokenplan schema and the released legacy schema.
+			require.NoError(t, db.Migrator().DropColumn(&model.Token{}, "DeviceID"))
+			for range 2 {
+				require.NoError(t, db.AutoMigrate(&model.Token{}))
+			}
+			token = model.Token{}
+			require.NoError(t, db.First(&token, payload["id"]).Error)
+			assert.Empty(t, token.DeviceID)
+			assert.Equal(t, "device-key", token.Name)
+			require.NoError(t, db.Migrator().DropTable(&model.Token{}))
+			require.NoError(t, db.AutoMigrate(&legacyToken{}))
+			legacy := legacyToken{UserId: owner.Id, Key: "legacydevicekey", Name: "legacy-device-key", ExpiredTime: -1, UnlimitedQuota: true, Group: "default"}
+			require.NoError(t, db.Create(&legacy).Error)
+			for range 2 {
+				require.NoError(t, db.AutoMigrate(&model.Token{}))
+			}
+			token = model.Token{}
+			require.NoError(t, db.First(&token, legacy.Id).Error)
+			assert.Empty(t, token.DeviceID)
+			assert.Equal(t, legacy.Key, token.Key)
+			assert.Equal(t, legacy.Name, token.Name)
+			assert.Equal(t, legacy.Group, token.Group)
+			assert.Equal(t, http.StatusOK, request("GET", "/v1/models", nil).Code, "upgraded keys must remain usable without X-Device-ID")
+			duplicate := model.Token{UserId: owner.Id, Name: "duplicate", Key: legacy.Key}
+			assert.Error(t, db.Create(&duplicate).Error, "key uniqueness must survive migration")
+		})
+	}
+}
+
 func TestAPITokenAuditDatabaseMatrix(t *testing.T) {
 	for _, database := range []struct {
 		name, env string
@@ -736,7 +926,7 @@ func TestAPITokenAuditDatabaseMatrix(t *testing.T) {
 				db, _ := newAuditTestDatabase(t, database.name, dsn)
 				model.DB = db
 				common.SetDatabaseTypes(database.typ, database.typ)
-				require.NoError(t, db.AutoMigrate(&model.User{}, &model.UserSession{}, &model.Token{}))
+				require.NoError(t, db.AutoMigrate(&model.User{}, &model.UserSession{}, &model.UserAccessToken{}, &model.Token{}))
 				// Initialize production column quoting as well as the existing audit table.
 				require.NoError(t, model.InitLogDB())
 				if separateLog {
@@ -764,9 +954,13 @@ func TestAPITokenAuditDatabaseMatrix(t *testing.T) {
 
 func verifyAPITokenAudit(t *testing.T) {
 	t.Helper()
-	pat := "api-token-audit-pat-secret"
-	user := &model.User{Username: "token-owner", Password: "placeholder", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Group: "default", AuthVersion: 1, AccessToken: &pat, AffCode: "token-owner"}
+	pat := "nap_api-token-audit-pat-secret"
+	user := &model.User{Username: "token-owner", Password: "placeholder", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Group: "default", AuthVersion: 1, AffCode: "token-owner"}
 	require.NoError(t, model.DB.Create(user).Error)
+	// Exercise a scoped PAT without depending on the legacy-token retirement clock.
+	accessToken := model.UserAccessToken{UserId: user.Id, Name: "api-key-audit", TokenHash: model.AccessTokenFingerprint(pat), ExpiresAt: time.Now().Add(time.Hour).Unix()}
+	require.NoError(t, accessToken.SetScopes([]string{"api_key:reveal"}))
+	require.NoError(t, model.DB.Create(&accessToken).Error)
 	other := &model.User{Username: "other-owner", Password: "placeholder", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Group: "default", AuthVersion: 1, AffCode: "other-owner"}
 	require.NoError(t, model.DB.Create(other).Error)
 	session := &model.UserSession{SID: "token-audit-session", UserID: user.Id, Version: 1, UserAuthVersion: 1, Status: model.UserSessionStatusActive, RefreshHash: "placeholder", LoginMethod: "password", LastActiveAt: time.Now().Unix(), ExpiresAt: time.Now().Add(time.Hour).Unix()}
@@ -808,6 +1002,7 @@ func verifyAPITokenAudit(t *testing.T) {
 		{name: "normalized update", method: "PUT", path: "/", body: `{"id":$id,"name":"renamed","expired_time":-1,"remain_quota":200,"unlimited_quota":true,"group":"default","cross_group_retry":true,"allow_ips":""}`, action: "token.update", success: true, params: `{"id":$id,"name":"renamed","changed_fields":["name","remain_quota","group","cross_group_retry","auto_groups"]}`},
 		{name: "configuration values stay private", method: "PUT", path: "/", body: `{"id":$id,"name":"owned","expired_time":42,"remain_quota":100,"unlimited_quota":false,"model_limits_enabled":true,"model_limits":"private-model-configuration","allow_ips":"203.0.113.57","group":"auto","cross_group_retry":true}`, action: "token.update", success: true, params: `{"id":$id,"name":"owned","changed_fields":["expired_time","unlimited_quota","model_limits_enabled","model_limits","allow_ips"]}`},
 		{name: "unchanged update", method: "PUT", path: "/", body: `{"id":$id,"name":"owned","expired_time":-1,"remain_quota":100,"unlimited_quota":true,"group":"auto","cross_group_retry":true,"allow_ips":""}`, action: "token.update", success: true, params: `{"id":$id,"name":"owned","changed_fields":[]}`},
+		{name: "device binding stays private", method: "PUT", path: "/", body: `{"id":$id,"name":"owned","expired_time":-1,"remain_quota":100,"unlimited_quota":true,"group":"auto","cross_group_retry":true,"allow_ips":"","device_id":"audit-device-private"}`, action: "token.update", success: true, params: `{"id":$id,"name":"owned","changed_fields":["device_id"]}`},
 		{name: "user quota query update", method: "PUT", path: "/", body: `{"id":$id,"name":"owned","expired_time":-1,"remain_quota":100,"unlimited_quota":true,"group":"auto","cross_group_retry":true,"allow_ips":"","allow_user_quota_query":true}`, action: "token.update", success: true, params: `{"id":$id,"name":"owned","changed_fields":["allow_user_quota_query"]}`},
 		{name: "successful response exceeds audit buffer", method: "PUT", path: "/", body: `{"id":$id,"name":"owned","expired_time":-1,"remain_quota":100,"unlimited_quota":true,"group":"auto","cross_group_retry":true,"allow_ips":"","model_limits":"` + strings.Repeat("m", 64*1024-128) + `"}`, action: "token.update", success: true, params: `{"id":$id,"name":"owned","changed_fields":["model_limits"]}`},
 		{name: "update storage failure", method: "PUT", path: "/", body: `{"id":$id,"name":"failed-rename","unlimited_quota":true}`, action: "token.update", params: `{"id":$id,"name":"owned"}`, failWrite: true},

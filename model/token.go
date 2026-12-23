@@ -25,6 +25,7 @@ type Token struct {
 	ModelLimitsEnabled bool           `json:"model_limits_enabled"`
 	ModelLimits        string         `json:"model_limits" gorm:"type:text"`
 	AllowIps           *string        `json:"allow_ips" gorm:"default:''"`
+	DeviceID           string         `json:"device_id" gorm:"type:varchar(128)"`
 	UsedQuota          int            `json:"used_quota" gorm:"default:0"` // used quota
 	Group              string         `json:"group" gorm:"default:''"`
 	CrossGroupRetry    bool           `json:"cross_group_retry"` // 跨分组重试，仅auto分组有效
@@ -303,6 +304,9 @@ func GetTokenByKey(key string, fromDB bool) (token *Token, err error) {
 }
 
 func (token *Token) Insert() error {
+	if err := token.ValidateDeviceBinding(); err != nil {
+		return err
+	}
 	var err error
 	err = DB.Create(token).Error
 	return err
@@ -310,13 +314,33 @@ func (token *Token) Insert() error {
 
 // Update Make sure your token's fields is completed, because this will update non-zero values
 func (token *Token) Update() (err error) {
+	if err := token.ValidateDeviceBinding(); err != nil {
+		return err
+	}
 	// 写库前失效缓存并设置 fence，防止并发读者把过期快照重新写回缓存。
 	if cacheErr := invalidateTokenCacheForMutation(token.Key); cacheErr != nil {
 		common.SysLog(common.LogText("failed to invalidate token cache before update: %s", cacheErr.Error()))
+		if token.DeviceID != "" {
+			return errors.New("Failed to refresh the device binding cache; please retry")
+		}
 	}
 	return DB.Model(token).Select("name", "status", "expired_time", "remain_quota", "unlimited_quota",
-		"model_limits_enabled", "model_limits", "allow_ips", "group", "cross_group_retry", "auto_groups",
+		"model_limits_enabled", "model_limits", "allow_ips", "device_id", "group", "cross_group_retry", "auto_groups",
 		"allow_user_quota_query").Updates(token).Error
+}
+
+func (token *Token) ValidateDeviceBinding() error {
+	token.DeviceID = strings.TrimSpace(token.DeviceID)
+	if len(token.DeviceID) > 128 {
+		return errors.New("Device ID must be at most 128 characters and contain only letters, numbers, dots, underscores, colons or hyphens")
+	}
+	for _, char := range token.DeviceID {
+		if char >= 'a' && char <= 'z' || char >= 'A' && char <= 'Z' || char >= '0' && char <= '9' || strings.ContainsRune("._:-", char) {
+			continue
+		}
+		return errors.New("Device ID must be at most 128 characters and contain only letters, numbers, dots, underscores, colons or hyphens")
+	}
+	return nil
 }
 
 func (token *Token) SelectUpdate() (err error) {

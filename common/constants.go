@@ -15,6 +15,9 @@ var Version = "v0.0.0"            // this hard coding will be replaced automatic
 var SystemName = "国泰海通 · Token plan"
 var Footer = ""
 var Logo = "/gtht-favicon.ico"
+
+const DeviceIDHeader = "X-Device-ID"
+
 var TopUpLink = ""
 
 // var ChatLink = ""

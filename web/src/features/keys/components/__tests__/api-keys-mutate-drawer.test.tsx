@@ -281,6 +281,115 @@ describe('API keys mutate drawer Auto group integration', () => {
   })
 })
 
+describe('API key device binding', () => {
+  test('creates an ordinary key without requiring a device ID', async () => {
+    const payloads: Array<Record<string, unknown>> = []
+    installApiFixtures(payloads)
+    await renderCreateDrawer()
+    changeInput(getControlByLabel('Name'), 'ordinary-key')
+    fireEvent.click(findButton('Save changes', true))
+    await waitFor(() => expect(payloads).toHaveLength(1))
+    expect(payloads[0].device_id).toBe('')
+  })
+
+  test('restores a bound device in the edit form and sends an empty ID when cleared', async () => {
+    installApiFixtures([])
+    const key: ApiKey = {
+      id: 71,
+      name: 'bound-key',
+      key: '',
+      status: 1,
+      remain_quota: 0,
+      used_quota: 0,
+      unlimited_quota: true,
+      expired_time: -1,
+      created_time: 1,
+      accessed_time: 0,
+      group: 'default',
+      auto_groups: [],
+      cross_group_retry: false,
+      model_limits_enabled: false,
+      model_limits: '',
+      allow_ips: '',
+      allow_user_quota_query: true,
+      device_id: 'Workstation-01',
+    }
+    const getFixture = apiClient.get
+    vi.spyOn(apiClient, 'get').mockImplementation((url) =>
+      url === '/api/token/71'
+        ? Promise.resolve({ data: { success: true, data: key } })
+        : getFixture(url)
+    )
+    const put = vi
+      .spyOn(api, 'put')
+      .mockResolvedValue({ data: { success: true } })
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    renderedDrawer = { queryClient }
+    render(
+      <QueryClientProvider client={queryClient}>
+        <I18nextProvider i18n={i18n}>
+          <ApiKeysProvider>
+            <ApiKeysMutateDrawer
+              open
+              currentRow={key}
+              onOpenChange={() => undefined}
+            />
+          </ApiKeysProvider>
+        </I18nextProvider>
+      </QueryClientProvider>
+    )
+    const input = await screen.findByRole('textbox', {
+      name: 'Bound device ID',
+    })
+    expect(input).toHaveValue('Workstation-01')
+    fireEvent.input(input, { target: { value: '' } })
+    fireEvent.click(findButton('Save changes', true))
+    await waitFor(() =>
+      expect(put).toHaveBeenCalledWith(
+        '/api/token/',
+        expect.objectContaining({ id: 71, device_id: '' })
+      )
+    )
+  })
+
+  test('saves a manually configured device ID in the API key payload', async () => {
+    const createdPayloads: Array<Record<string, unknown>> = []
+    installApiFixtures(createdPayloads)
+    await renderCreateDrawer()
+    changeInput(getControlByLabel('Name'), 'device-key')
+    fireEvent.click(findButton('Advanced Settings', true))
+    fireEvent.input(
+      await screen.findByRole('textbox', { name: 'Bound device ID' }),
+      {
+        target: { value: ' Workstation-01 ' },
+      }
+    )
+    fireEvent.click(findButton('Save changes', true))
+    await waitFor(() => expect(createdPayloads).toHaveLength(1))
+    expect(createdPayloads[0].device_id).toBe('Workstation-01')
+  })
+
+  test.each(['device with spaces', 'device,other', 'x'.repeat(129)])(
+    'rejects an invalid device ID before saving: %s',
+    async (value) => {
+      const createdPayloads: Array<Record<string, unknown>> = []
+      installApiFixtures(createdPayloads)
+      await renderCreateDrawer()
+      changeInput(getControlByLabel('Name'), 'device-key')
+      fireEvent.click(findButton('Advanced Settings', true))
+      const input = await screen.findByRole('textbox', {
+        name: 'Bound device ID',
+      })
+      fireEvent.input(input, { target: { value } })
+      fireEvent.click(findButton('Save changes', true))
+      await waitFor(() => expect(input).toHaveAttribute('aria-invalid', 'true'))
+      expect(createdPayloads).toHaveLength(0)
+    }
+  )
+})
+
 describe('API key expiry across editing sessions', () => {
   test.each(['close', 'save'] as const)(
     'keeps an uncached key non-expiring after %s of a key with an expiry',

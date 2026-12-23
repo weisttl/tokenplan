@@ -455,7 +455,7 @@ func TokenOrUserAuth() func(c *gin.Context) {
 // TokenAuthReadOnly 宽松版本的令牌认证中间件，用于只读查询接口。
 // 只验证令牌 key 是否存在，不检查过期时间和额度。
 // 即使令牌已过期或已耗尽，也允许访问；已禁用的令牌会被拒绝。
-// 仍然检查令牌 IP 白名单和用户是否被封禁。
+// 仍然检查令牌设备绑定、IP 白名单和用户是否被封禁。
 func TokenAuthReadOnly() func(c *gin.Context) {
 	return func(c *gin.Context) {
 		key := c.Request.Header.Get("Authorization")
@@ -487,6 +487,12 @@ func TokenAuthReadOnly() func(c *gin.Context) {
 		// data, such as token usage logs; only explicitly disabled tokens are denied.
 		if token.Status == common.TokenStatusDisabled {
 			common.ApiErrorStatus(c, http.StatusUnauthorized, errors.New(common.TranslateMessage(c, i18n.MsgTokenStatusUnavailable)))
+			c.Abort()
+			return
+		}
+
+		if !validateTokenDevice(c, token) {
+			common.ApiErrorStatus(c, http.StatusForbidden, errors.New(common.TranslateMessage(c, i18n.MsgAuthTokenDeviceNotAllowed)))
 			c.Abort()
 			return
 		}
@@ -588,6 +594,11 @@ func TokenAuth() func(c *gin.Context) {
 			return
 		}
 
+		if !validateTokenDevice(c, token) {
+			abortWithOpenAiMessage(c, http.StatusForbidden, common.TranslateMessage(c, i18n.MsgAuthTokenDeviceNotAllowed), types.ErrorCodeAccessDenied)
+			return
+		}
+
 		allowIps := token.GetIpLimits()
 		if len(allowIps) > 0 {
 			clientIp := c.ClientIP()
@@ -644,6 +655,22 @@ func TokenAuth() func(c *gin.Context) {
 		}
 		c.Next()
 	}
+}
+
+// validateTokenDevice consumes the gateway-only header for bound keys only.
+// The verified value remains in context so WebSocket frames can reauthenticate.
+func validateTokenDevice(c *gin.Context, token *model.Token) bool {
+	if token.DeviceID == "" {
+		return true
+	}
+	values := c.Request.Header.Values(common.DeviceIDHeader)
+	c.Request.Header.Del(common.DeviceIDHeader)
+	if len(values) != 1 || strings.TrimSpace(values[0]) != token.DeviceID {
+		logger.LogWarn(c, "API key device restriction denied: token_id=%d user_id=%d", token.Id, token.UserId)
+		return false
+	}
+	common.SetContextKey(c, constant.ContextKeyTokenDeviceID, token.DeviceID)
+	return true
 }
 
 func applyWebSocketSubprotocolAuthorization(header http.Header) bool {

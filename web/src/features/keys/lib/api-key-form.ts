@@ -40,6 +40,16 @@ export function getApiKeyFormSchema(t: TFunction, maxAutoGroups = 5) {
       unlimited_quota: z.boolean(),
       model_limits: z.array(z.string()),
       allow_ips: z.string().optional(),
+      device_id: z
+        .string()
+        .trim()
+        .refine(
+          (value) => value.length <= 128 && /^[A-Za-z0-9._:-]*$/.test(value),
+          t(
+            'Device ID must be at most 128 characters and contain only letters, numbers, dots, underscores, colons or hyphens'
+          )
+        )
+        .optional(),
       allow_user_quota_query: z.boolean(),
       group: z.string().optional(),
       auto_groups_mode: z.enum(['inherit', 'custom']),
@@ -111,6 +121,7 @@ export const API_KEY_FORM_DEFAULT_VALUES: ApiKeyFormValues = {
   unlimited_quota: true,
   model_limits: [],
   allow_ips: '',
+  device_id: '',
   allow_user_quota_query: true,
   group: DEFAULT_GROUP,
   auto_groups_mode: 'inherit',
@@ -153,6 +164,7 @@ export function transformFormDataToPayload(
     model_limits_enabled: data.model_limits.length > 0,
     model_limits: data.model_limits.join(','),
     allow_ips: data.allow_ips || '',
+    device_id: data.device_id?.trim() || '',
     allow_user_quota_query: data.allow_user_quota_query,
     group: data.group || '',
     auto_groups:
@@ -190,6 +202,7 @@ export function transformApiKeyToFormDefaults(
       ? apiKey.model_limits.split(',').filter(Boolean)
       : [],
     allow_ips: apiKey.allow_ips || '',
+    device_id: apiKey.device_id || '',
     allow_user_quota_query: !!apiKey.allow_user_quota_query,
     group: apiKey.group || DEFAULT_GROUP,
     auto_groups_mode: autoGroupsMode,
