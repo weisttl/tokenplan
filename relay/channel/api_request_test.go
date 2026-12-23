@@ -126,7 +126,7 @@ func TestProcessHeaderOverride_RuntimeOverrideIsFinalHeaderMap(t *testing.T) {
 	require.False(t, exists)
 }
 
-func TestProcessHeaderOverride_PassthroughSkipsAcceptEncoding(t *testing.T) {
+func TestProcessHeaderOverride_PassthroughSkipsUnsafeHeaders(t *testing.T) {
 	t.Parallel()
 
 	gin.SetMode(gin.TestMode)
@@ -135,6 +135,11 @@ func TestProcessHeaderOverride_PassthroughSkipsAcceptEncoding(t *testing.T) {
 	ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
 	ctx.Request.Header.Set("X-Trace-Id", "trace-123")
 	ctx.Request.Header.Set("Accept-Encoding", "gzip")
+	ctx.Request.Header.Set("Proxy-Connection", "keep-alive")
+	ctx.Request.Header.Set("Forwarded", "for=spoofed.example")
+	ctx.Request.Header.Set("X-Forwarded-For", "spoofed.example")
+	ctx.Request.Header.Set("Connection", "X-Hop-By-Hop")
+	ctx.Request.Header.Set("X-Hop-By-Hop", "skip-me")
 
 	info := &relaycommon.RelayInfo{
 		IsChannelTest: false,
@@ -151,6 +156,39 @@ func TestProcessHeaderOverride_PassthroughSkipsAcceptEncoding(t *testing.T) {
 
 	_, hasAcceptEncoding := headers["accept-encoding"]
 	require.False(t, hasAcceptEncoding)
+	for _, name := range []string{"proxy-connection", "forwarded", "x-forwarded-for", "connection", "x-hop-by-hop"} {
+		assert.NotContains(t, headers, name)
+	}
+}
+
+func TestValidateHeaderOverride(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		source  map[string]any
+		wantErr string
+	}{
+		{name: "selected header", source: map[string]any{"X-Trace-Id": "{client_header:X-Trace-Id}"}},
+		{name: "all headers", source: map[string]any{"*": true}},
+		{name: "legacy wildcard value", source: map[string]any{"*": ""}},
+		{name: "valid regex", source: map[string]any{"re:^X-Trace-.*$": true}},
+		{name: "non string override", source: map[string]any{"X-Trace-Id": true}, wantErr: "must be a string"},
+		{name: "empty client header", source: map[string]any{"X-Trace-Id": "{client_header:}"}, wantErr: "name is empty"},
+		{name: "partial client header", source: map[string]any{"X-Trace-Id": "{client_header:X-Trace-Id} suffix"}, wantErr: "must be the full value"},
+		{name: "invalid regex", source: map[string]any{"re:[": true}, wantErr: "invalid header passthrough pattern"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			err := ValidateHeaderOverride(test.source)
+			if test.wantErr != "" {
+				require.ErrorContains(t, err, test.wantErr)
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
 }
 
 func TestProcessHeaderOverride_PassHeadersTemplateSetsRuntimeHeaders(t *testing.T) {

@@ -525,6 +525,22 @@ func GetChannelKey(c *gin.Context) {
 // extended with; it comfortably covers every built-in and installed plugin.
 const maxTaskExtendPluginKeys = 32
 
+// validateHeaderOverrideJSON 校验序列化的请求头覆盖配置。
+func validateHeaderOverrideJSON(raw string) error {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
+	}
+	var headerOverride map[string]any
+	if err := common.UnmarshalJsonStr(raw, &headerOverride); err != nil {
+		return fmt.Errorf("header_override must be a JSON object: %w", err)
+	}
+	if err := relaychannel.ValidateHeaderOverride(headerOverride); err != nil {
+		return fmt.Errorf("invalid header_override: %w", err)
+	}
+	return nil
+}
+
 // validateChannel 通用的渠道校验函数
 func validateChannel(channel *model.Channel, isAdd bool) error {
 	if channel == nil {
@@ -534,6 +550,11 @@ func validateChannel(channel *model.Channel, isAdd bool) error {
 	// 校验 channel settings
 	if err := channel.ValidateSettings(); err != nil {
 		return common.NewMessage("Invalid channel settings format: {{error}}", map[string]any{"error": err.Error()})
+	}
+	if channel.HeaderOverride != nil {
+		if err := validateHeaderOverrideJSON(*channel.HeaderOverride); err != nil {
+			return err
+		}
 	}
 	if channel.Type == constant.ChannelTypeTaskPlugin {
 		pluginKey := strings.TrimSpace(channel.GetSetting().TaskPluginKey)
@@ -995,8 +1016,8 @@ func EditTagChannels(c *gin.Context) {
 	}
 	if channelTag.HeaderOverride != nil {
 		trimmed := strings.TrimSpace(*channelTag.HeaderOverride)
-		if trimmed != "" && !json.Valid([]byte(trimmed)) {
-			common.ApiErrorT(c, "Header override must be valid JSON format")
+		if err := validateHeaderOverrideJSON(trimmed); err != nil {
+			common.ApiError(c, err)
 			return
 		}
 		channelTag.HeaderOverride = common.GetPointer[string](trimmed)

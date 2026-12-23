@@ -80,6 +80,7 @@ var passthroughSkipHeaderNamesLower = map[string]struct{}{
 	"trailer":             {},
 	"transfer-encoding":   {},
 	"upgrade":             {},
+	"proxy-connection":    {},
 
 	"cookie": {},
 
@@ -87,6 +88,7 @@ var passthroughSkipHeaderNamesLower = map[string]struct{}{
 	"host":            {},
 	"content-length":  {},
 	"accept-encoding": {},
+	"forwarded":       {},
 
 	// Do not passthrough credentials by wildcard/regex.
 	"authorization":  {},
@@ -147,26 +149,37 @@ func shouldSkipPassthroughHeader(name string) bool {
 	if _, ok := passthroughSkipHeaderNamesLower[lower]; ok {
 		return true
 	}
-	return false
+	return strings.HasPrefix(lower, "x-forwarded-")
+}
+
+// parseClientHeaderPlaceholder validates a client header placeholder and returns its header name.
+func parseClientHeaderPlaceholder(template string) (string, bool, error) {
+	trimmed := strings.TrimSpace(template)
+	if !strings.HasPrefix(trimmed, clientHeaderPlaceholderPrefix) {
+		return "", false, nil
+	}
+	value := trimmed[len(clientHeaderPlaceholderPrefix):]
+	end := strings.Index(value, "}")
+	if end < 0 || end != len(value)-1 {
+		return "", false, fmt.Errorf("client_header placeholder must be the full value: %q", template)
+	}
+	name := strings.TrimSpace(value[:end])
+	if name == "" {
+		return "", false, fmt.Errorf("client_header placeholder name is empty: %q", template)
+	}
+	return name, true, nil
 }
 
 func applyHeaderOverridePlaceholders(template string, c *gin.Context, apiKey string) (string, bool, error) {
-	trimmed := strings.TrimSpace(template)
-	if strings.HasPrefix(trimmed, clientHeaderPlaceholderPrefix) {
-		afterPrefix := trimmed[len(clientHeaderPlaceholderPrefix):]
-		end := strings.Index(afterPrefix, "}")
-		if end < 0 || end != len(afterPrefix)-1 {
-			return "", false, fmt.Errorf("client_header placeholder must be the full value: %q", template)
-		}
-
-		name := strings.TrimSpace(afterPrefix[:end])
-		if name == "" {
-			return "", false, fmt.Errorf("client_header placeholder name is empty: %q", template)
-		}
+	clientHeaderName, isClientHeader, err := parseClientHeaderPlaceholder(template)
+	if err != nil {
+		return "", false, err
+	}
+	if isClientHeader {
 		if c == nil || c.Request == nil {
 			return "", false, fmt.Errorf("missing request context for client_header placeholder")
 		}
-		clientHeaderValue := c.Request.Header.Get(name)
+		clientHeaderValue := c.Request.Header.Get(clientHeaderName)
 		if strings.TrimSpace(clientHeaderValue) == "" {
 			return "", false, nil
 		}
@@ -181,6 +194,32 @@ func applyHeaderOverridePlaceholders(template string, c *gin.Context, apiKey str
 		return "", false, nil
 	}
 	return template, true, nil
+}
+
+// ValidateHeaderOverride validates the channel header override configuration.
+func ValidateHeaderOverride(source map[string]any) error {
+	for rawKey, rawValue := range source {
+		key := strings.TrimSpace(strings.ToLower(rawKey))
+		if key == "" || key == headerPassthroughAllKey {
+			continue
+		}
+		if strings.HasPrefix(key, headerPassthroughRegexPrefix) || strings.HasPrefix(key, headerPassthroughRegexPrefixV2) {
+			_, pattern, _ := strings.Cut(key, ":")
+			if _, err := getHeaderPassthroughRegex(pattern); err != nil {
+				return fmt.Errorf("invalid header passthrough pattern %q: %w", rawKey, err)
+			}
+			continue
+		}
+
+		value, ok := rawValue.(string)
+		if !ok {
+			return fmt.Errorf("header override %q must be a string", rawKey)
+		}
+		if _, _, err := parseClientHeaderPlaceholder(value); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // processHeaderOverride applies channel header overrides, with placeholder substitution.
@@ -200,6 +239,9 @@ func processHeaderOverride(info *common.RelayInfo, c *gin.Context) (map[string]s
 	}
 
 	headerOverrideSource := common.GetEffectiveHeaderOverride(info)
+	if err := ValidateHeaderOverride(headerOverrideSource); err != nil {
+		return nil, types.NewError(err, types.ErrorCodeChannelHeaderOverrideInvalid)
+	}
 	// Background polling has no client request from which to copy headers.
 	hasClientRequest := !info.IsChannelTest && c != nil && c.Request != nil
 
@@ -238,8 +280,19 @@ func processHeaderOverride(info *common.RelayInfo, c *gin.Context) (map[string]s
 	}
 
 	if passAll || len(passthroughRegex) > 0 {
+		connectionHeaders := make(map[string]struct{})
+		for _, value := range c.Request.Header.Values("Connection") {
+			for token := range strings.SplitSeq(value, ",") {
+				if token = strings.ToLower(strings.TrimSpace(token)); token != "" {
+					connectionHeaders[token] = struct{}{}
+				}
+			}
+		}
 		for name := range c.Request.Header {
 			if shouldSkipPassthroughHeader(name) {
+				continue
+			}
+			if _, skip := connectionHeaders[strings.ToLower(strings.TrimSpace(name))]; skip {
 				continue
 			}
 			if !passAll {

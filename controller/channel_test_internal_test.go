@@ -85,6 +85,36 @@ func TestValidateChannelProxy(t *testing.T) {
 	}
 }
 
+func TestValidateChannelHeaderOverride(t *testing.T) {
+	tests := []struct {
+		name     string
+		override string
+		wantErr  string
+	}{
+		{name: "empty"},
+		{name: "selected header", override: "{\"X-Trace-Id\":\"{client_header:X-Trace-Id}\"}"},
+		{name: "all headers", override: "{\"*\":true}"},
+		{name: "invalid json", override: "{\"*\":", wantErr: "must be a JSON object"},
+		{name: "invalid value", override: "{\"X-Trace-Id\":true}", wantErr: "must be a string"},
+		{name: "invalid placeholder", override: "{\"X-Trace-Id\":\"{client_header:}\"}", wantErr: "name is empty"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			channel := &model.Channel{Type: constant.ChannelTypeOpenAI}
+			if test.override != "" {
+				channel.HeaderOverride = common.GetPointer(test.override)
+			}
+			err := validateChannel(channel, false)
+			if test.wantErr != "" {
+				require.ErrorContains(t, err, test.wantErr)
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+}
+
 func TestValidateChannelRequiresNewAPIBaseURL(t *testing.T) {
 	tests := []struct {
 		name    string
