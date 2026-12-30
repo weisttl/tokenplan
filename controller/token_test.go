@@ -759,7 +759,7 @@ func TestTokenDeviceBindingDatabaseMatrix(t *testing.T) {
 				}
 				c.JSON(http.StatusOK, gin.H{"ok": true, "device_header": c.Request.Header.Get(common.DeviceIDHeader)})
 			}
-			engine.GET("/v1/models", middleware.TokenAuth(), handler)
+			engine.GET("/v1/models", middleware.TokenAuthWithoutDevice(), handler)
 			engine.POST("/v1/chat/completions", middleware.TokenAuth(), handler)
 			engine.GET("/v1/responses", middleware.TokenAuth(), func(c *gin.Context) {
 				wsRunner = newResponsesWSRequestRunner(c)
@@ -778,7 +778,7 @@ func TestTokenDeviceBindingDatabaseMatrix(t *testing.T) {
 				engine.ServeHTTP(response, req)
 				return response
 			}
-			for _, endpoint := range []struct{ method, path string }{{"GET", "/v1/models"}, {"POST", "/v1/chat/completions"}, {"GET", "/api/usage/token/"}, {"GET", "/api/log/token"}, {"GET", "/v1/responses"}} {
+			for _, endpoint := range []struct{ method, path string }{{"POST", "/v1/chat/completions"}, {"GET", "/v1/responses"}} {
 				for _, values := range [][]string{nil, {"other-device"}, {"workstation-01"}, {"Workstation-01", "Workstation-01"}, {"Workstation-01,other-device"}} {
 					response := request(endpoint.method, endpoint.path, values)
 					assert.Equal(t, http.StatusForbidden, response.Code, "%s: %v", endpoint.path, values)
@@ -786,6 +786,15 @@ func TestTokenDeviceBindingDatabaseMatrix(t *testing.T) {
 					assert.NotContains(t, response.Body.String(), token.Key)
 				}
 				assert.Equal(t, http.StatusOK, request(endpoint.method, endpoint.path, []string{"Workstation-01"}).Code, endpoint.path)
+			}
+			for _, path := range []string{"/v1/models", "/api/usage/token/", "/api/log/token"} {
+				for _, values := range [][]string{nil, {"other-device"}, {"Workstation-01"}, {"first", "second"}} {
+					response := request("GET", path, values)
+					assert.Equal(t, http.StatusOK, response.Code, "read-only request: %s %v", path, values)
+					if path != "/api/usage/token/" {
+						assert.Contains(t, response.Body.String(), `"device_header":""`, "bound keys must consume the gateway-only header on query routes too")
+					}
+				}
 			}
 			require.NotNil(t, wsRunner)
 			frame := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(`{"model":"fixture"}`))
@@ -815,8 +824,8 @@ func TestTokenDeviceBindingDatabaseMatrix(t *testing.T) {
 			c, recorder = newAuthenticatedContext(t, http.MethodPut, "/api/token/", payload, owner.Id)
 			UpdateToken(c)
 			require.True(t, decodeAPIResponse(t, recorder).Success)
-			assert.Equal(t, http.StatusForbidden, request("GET", "/v1/models", []string{"Workstation-01"}).Code)
-			assert.Equal(t, http.StatusOK, request("GET", "/v1/models", []string{"Workstation-02"}).Code)
+			assert.Equal(t, http.StatusForbidden, request("POST", "/v1/chat/completions", []string{"Workstation-01"}).Code)
+			assert.Equal(t, http.StatusOK, request("POST", "/v1/chat/completions", []string{"Workstation-02"}).Code)
 			frame = httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(`{"model":"fixture"}`))
 			frameError := wsRunner(frame, "rebound-device-frame", func(c *gin.Context) *types.NewAPIError {
 				t.Error("a frame from the previous device must not relay")
@@ -830,7 +839,7 @@ func TestTokenDeviceBindingDatabaseMatrix(t *testing.T) {
 				c, recorder = newAuthenticatedContext(t, http.MethodPut, path, payload, owner.Id)
 				UpdateToken(c)
 				require.True(t, decodeAPIResponse(t, recorder).Success)
-				assert.Equal(t, http.StatusForbidden, request("GET", "/v1/models", nil).Code)
+				assert.Equal(t, http.StatusForbidden, request("POST", "/v1/chat/completions", nil).Code)
 			}
 			payload["device_id"] = "forged-device"
 			c, recorder = newAuthenticatedContext(t, http.MethodPut, "/api/token/", payload, owner.Id+100)
@@ -841,15 +850,15 @@ func TestTokenDeviceBindingDatabaseMatrix(t *testing.T) {
 				c, recorder = newAuthenticatedContext(t, http.MethodPut, "/api/token/", payload, owner.Id)
 				UpdateToken(c)
 				assert.False(t, decodeAPIResponse(t, recorder).Success)
-				assert.Equal(t, http.StatusOK, request("GET", "/v1/models", []string{"Workstation-02"}).Code)
+				assert.Equal(t, http.StatusOK, request("POST", "/v1/chat/completions", []string{"Workstation-02"}).Code)
 			}
 			// Clearing the restriction permits requests without a device header.
 			payload["device_id"] = ""
 			c, recorder = newAuthenticatedContext(t, http.MethodPut, "/api/token/", payload, owner.Id)
 			UpdateToken(c)
 			require.True(t, decodeAPIResponse(t, recorder).Success)
-			assert.Equal(t, http.StatusOK, request("GET", "/v1/models", nil).Code)
-			unbound := request("GET", "/v1/models", []string{"arbitrary-device"})
+			assert.Equal(t, http.StatusOK, request("POST", "/v1/chat/completions", nil).Code)
+			unbound := request("POST", "/v1/chat/completions", []string{"arbitrary-device"})
 			assert.Equal(t, http.StatusOK, unbound.Code)
 			assert.Contains(t, unbound.Body.String(), `"device_header":"arbitrary-device"`, "unbound keys must retain their existing header forwarding behavior")
 			for _, endpoint := range []struct{ method, path string }{{"GET", "/v1/models"}, {"POST", "/v1/chat/completions"}, {"GET", "/api/usage/token/"}, {"GET", "/api/log/token"}, {"GET", "/v1/responses"}} {
@@ -890,7 +899,7 @@ func TestTokenDeviceBindingDatabaseMatrix(t *testing.T) {
 			assert.Equal(t, legacy.Key, token.Key)
 			assert.Equal(t, legacy.Name, token.Name)
 			assert.Equal(t, legacy.Group, token.Group)
-			assert.Equal(t, http.StatusOK, request("GET", "/v1/models", nil).Code, "upgraded keys must remain usable without X-Device-ID")
+			assert.Equal(t, http.StatusOK, request("POST", "/v1/chat/completions", nil).Code, "upgraded keys must remain usable without X-Device-ID")
 			duplicate := model.Token{UserId: owner.Id, Name: "duplicate", Key: legacy.Key}
 			assert.Error(t, db.Create(&duplicate).Error, "key uniqueness must survive migration")
 		})

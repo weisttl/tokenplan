@@ -455,7 +455,7 @@ func TokenOrUserAuth() func(c *gin.Context) {
 // TokenAuthReadOnly 宽松版本的令牌认证中间件，用于只读查询接口。
 // 只验证令牌 key 是否存在，不检查过期时间和额度。
 // 即使令牌已过期或已耗尽，也允许访问；已禁用的令牌会被拒绝。
-// 仍然检查令牌设备绑定、IP 白名单和用户是否被封禁。
+// 不要求设备 ID，仍然检查 IP 白名单和用户是否被封禁。
 func TokenAuthReadOnly() func(c *gin.Context) {
 	return func(c *gin.Context) {
 		key := c.Request.Header.Get("Authorization")
@@ -491,10 +491,8 @@ func TokenAuthReadOnly() func(c *gin.Context) {
 			return
 		}
 
-		if !validateTokenDevice(c, token) {
-			common.ApiErrorStatus(c, http.StatusForbidden, errors.New(common.TranslateMessage(c, i18n.MsgAuthTokenDeviceNotAllowed)))
-			c.Abort()
-			return
+		if token.DeviceID != "" {
+			c.Request.Header.Del(common.DeviceIDHeader)
 		}
 
 		if allowIps := token.GetIpLimits(); len(allowIps) > 0 {
@@ -532,6 +530,17 @@ func TokenAuthReadOnly() func(c *gin.Context) {
 }
 
 func TokenAuth() func(c *gin.Context) {
+	return tokenAuth(true)
+}
+
+// TokenAuthWithoutDevice authenticates non-inference routes with the same key,
+// IP, user, group and model restrictions, without requiring a device ID.
+// Register it only on explicit metadata, usage and task retrieval routes.
+func TokenAuthWithoutDevice() func(c *gin.Context) {
+	return tokenAuth(false)
+}
+
+func tokenAuth(requireDevice bool) func(c *gin.Context) {
 	return func(c *gin.Context) {
 		// 先检测是否为ws
 		applyWebSocketSubprotocolAuthorization(c.Request.Header)
@@ -594,9 +603,12 @@ func TokenAuth() func(c *gin.Context) {
 			return
 		}
 
-		if !validateTokenDevice(c, token) {
+		if requireDevice && !validateTokenDevice(c, token) {
 			abortWithOpenAiMessage(c, http.StatusForbidden, common.TranslateMessage(c, i18n.MsgAuthTokenDeviceNotAllowed), types.ErrorCodeAccessDenied)
 			return
+		}
+		if !requireDevice && token.DeviceID != "" {
+			c.Request.Header.Del(common.DeviceIDHeader)
 		}
 
 		allowIps := token.GetIpLimits()

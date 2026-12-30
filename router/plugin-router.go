@@ -114,9 +114,13 @@ func productionPluginRouteHandlers(generation *jsplugin.RoutingGeneration, bindi
 			c.Writer.Status(),
 		)
 	}
+	auth := middleware.TokenAuth()
+	if binding.Route.Type == "query" {
+		auth = middleware.TokenAuthWithoutDevice()
+	}
 	return []gin.HandlerFunc{
 		pinRoute,
-		middleware.TokenAuth(),
+		auth,
 		middleware.SystemPerformanceCheck(),
 		middleware.ModelRequestRateLimit(),
 		middleware.PrepareTaskPluginRoute(),

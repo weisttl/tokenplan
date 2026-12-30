@@ -7,8 +7,10 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
@@ -18,6 +20,7 @@ import (
 
 func TestModelCapabilitiesUseOrdinaryAPIKeyAuthentication(t *testing.T) {
 	setupRelayRouterTestDB(t)
+	require.NoError(t, i18n.Init())
 	originalMemory := common.MemoryCacheEnabled
 	originalPrices := ratio_setting.ModelPrice2JSONString()
 	common.MemoryCacheEnabled = false
@@ -57,11 +60,17 @@ func TestModelCapabilitiesUseOrdinaryAPIKeyAuthentication(t *testing.T) {
 		UnlimitedQuota:     true,
 		ModelLimitsEnabled: true,
 		ModelLimits:        "public-model",
+		DeviceID:           "Workstation-01",
 	}).Error)
 
 	engine := gin.New()
 	SetApiRouter(engine)
 	SetRelayRouter(engine)
+	SetDashboardRouter(engine)
+	SetTaskRouter(engine)
+	SetVideoRouter(engine)
+	SetTaskPluginProtocolRouter(engine)
+	require.NoError(t, model.DB.AutoMigrate(&model.Task{}))
 
 	tests := []struct {
 		name           string
@@ -93,6 +102,19 @@ func TestModelCapabilitiesUseOrdinaryAPIKeyAuthentication(t *testing.T) {
 			name:          "Gemini API key query",
 			path:          "/v1/models?key=modelstestkey",
 			expectedField: "models",
+		},
+		{
+			name:          "Gemini native model list",
+			path:          "/v1beta/models",
+			headerName:    "x-goog-api-key",
+			expectedField: "models",
+		},
+		{
+			name:           "Gemini OpenAI compatible model list",
+			path:           "/v1beta/openai/models",
+			headerName:     "Authorization",
+			expectedObject: "list",
+			expectedField:  "data",
 		},
 	}
 
@@ -184,6 +206,100 @@ func TestModelCapabilitiesUseOrdinaryAPIKeyAuthentication(t *testing.T) {
 		})
 	}
 
+	for _, path := range []string{
+		"/v1/models", "/v1/models/public-model", "/v1beta/models", "/v1beta/openai/models",
+		"/dashboard/billing/subscription", "/v1/dashboard/billing/subscription",
+		"/dashboard/billing/usage", "/v1/dashboard/billing/usage", "/api/usage/token/",
+		"/v1/tasks/missing", "/v1/tasks/missing/artifacts", "/v1/tasks/missing/artifacts/video/content",
+		"/v1/responses/missing", "/v1/videos/missing", "/v1/videos/missing/content", "/v1/video/generations/missing",
+		"/mj/task/missing/fetch", "/mj/task/missing/image-seed", "/fast/mj/task/missing/fetch",
+	} {
+		t.Run("device independent query "+path, func(t *testing.T) {
+			var expectedStatus int
+			for _, devices := range [][]string{{"Workstation-01"}, nil, {"wrong-device"}, {"first", "second"}} {
+				request := httptest.NewRequest(http.MethodGet, path, nil)
+				request.Header.Set("Authorization", "Bearer modelstestkey")
+				for _, device := range devices {
+					request.Header.Add(common.DeviceIDHeader, device)
+				}
+				response := httptest.NewRecorder()
+				engine.ServeHTTP(response, request)
+				if expectedStatus == 0 {
+					expectedStatus = response.Code
+					require.Less(t, expectedStatus, http.StatusInternalServerError, response.Body.String())
+				}
+				assert.Equal(t, expectedStatus, response.Code, "device: %v; response: %s", devices, response.Body.String())
+				assert.Empty(t, request.Header.Values(common.DeviceIDHeader))
+			}
+		})
+	}
+	for _, endpoint := range []struct{ method, path string }{
+		{"POST", "/v1/chat/completions"}, {"POST", "/v1/models/public-model:generateContent"},
+		{"POST", "/v1beta/models/public-model:streamGenerateContent"},
+		{"POST", "/v1/responses"}, {"GET", "/v1/responses"}, {"GET", "/v1/realtime"},
+		{"POST", "/v1/embeddings"}, {"POST", "/v1/images/generations"},
+		{"POST", "/v1/audio/transcriptions"}, {"POST", "/v1/videos"},
+		{"POST", "/v1/videos/task/remix"}, {"POST", "/v1/video/generations"},
+		{"POST", "/v1/tasks/plugin"}, {"POST", "/mj/submit/imagine"},
+	} {
+		t.Run("inference still requires device "+endpoint.path, func(t *testing.T) {
+			for _, device := range []string{"", "wrong-device"} {
+				request := httptest.NewRequest(endpoint.method, endpoint.path, strings.NewReader(`{"model":"public-model"}`))
+				request.Header.Set("Authorization", "Bearer modelstestkey")
+				request.Header.Set("Content-Type", "application/json")
+				if device != "" {
+					request.Header.Set(common.DeviceIDHeader, device)
+				}
+				response := httptest.NewRecorder()
+				engine.ServeHTTP(response, request)
+				assert.Equal(t, http.StatusForbidden, response.Code, response.Body.String())
+				assert.NotContains(t, response.Body.String(), "Workstation-01")
+			}
+		})
+	}
+	for _, test := range []struct {
+		name   string
+		values map[string]any
+		status int
+	}{
+		{"disabled key", map[string]any{"status": common.TokenStatusDisabled}, http.StatusUnauthorized},
+		{"expired key", map[string]any{"expired_time": time.Now().Add(-time.Hour).Unix()}, http.StatusUnauthorized},
+		{"IP restriction", map[string]any{"allow_ips": "192.0.2.1"}, http.StatusForbidden},
+	} {
+		t.Run("queries retain "+test.name, func(t *testing.T) {
+			require.NoError(t, model.DB.Model(&model.Token{}).Where("key = ?", "modelstestkey").Updates(test.values).Error)
+			t.Cleanup(func() {
+				require.NoError(t, model.DB.Model(&model.Token{}).Where("key = ?", "modelstestkey").Updates(map[string]any{
+					"status": common.TokenStatusEnabled, "expired_time": -1, "allow_ips": "",
+				}).Error)
+			})
+			for _, path := range []string{"/v1/models", "/api/usage/token/"} {
+				request := httptest.NewRequest(http.MethodGet, path, nil)
+				request.RemoteAddr = "203.0.113.1:1234"
+				request.Header.Set("Authorization", "Bearer modelstestkey")
+				response := httptest.NewRecorder()
+				engine.ServeHTTP(response, request)
+				if test.name == "expired key" && path == "/api/usage/token/" {
+					assert.Equal(t, http.StatusOK, response.Code, "expired keys retain read-only usage access")
+				} else {
+					assert.Equal(t, test.status, response.Code, response.Body.String())
+				}
+			}
+		})
+	}
+	t.Run("queries reject banned users", func(t *testing.T) {
+		require.NoError(t, model.DB.Model(&user).Update("status", common.UserStatusDisabled).Error)
+		t.Cleanup(func() {
+			require.NoError(t, model.DB.Model(&user).Update("status", common.UserStatusEnabled).Error)
+		})
+		for _, path := range []string{"/v1/models", "/api/usage/token/"} {
+			request := httptest.NewRequest(http.MethodGet, path, nil)
+			request.Header.Set("Authorization", "Bearer modelstestkey")
+			response := httptest.NewRecorder()
+			engine.ServeHTTP(response, request)
+			assert.Equal(t, http.StatusForbidden, response.Code, response.Body.String())
+		}
+	})
 }
 
 func setupRelayRouterTestDB(t *testing.T) {
